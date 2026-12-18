@@ -123,7 +123,7 @@ export function safeNext(value: string | undefined): string {
   if (!value || value.length > 2000) return '/app';
   if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\') || /[\r\n]/.test(value)) return '/app';
   const path = value.split('?')[0] ?? '';
-  if (path === '/' || path === '/app' || path.startsWith('/oauth/')) return value;
+  if (path === '/' || path === '/app' || path === '/onboarding' || path.startsWith('/oauth/')) return value;
   return '/app';
 }
 

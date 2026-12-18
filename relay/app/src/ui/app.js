@@ -140,7 +140,7 @@ async function loginFlow(event) {
     });
     const params = new URLSearchParams(location.search);
     const next = params.get('return');
-    const safe = next && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && (next === '/app' || next.startsWith('/oauth/'));
+    const safe = next && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && (next === '/app' || next === '/onboarding' || next.startsWith('/oauth/'));
     location.href = safe ? `${base}${next}` : `${base}/app`;
   } catch (error) {
     status('login-status', error.message);
@@ -207,7 +207,7 @@ async function renderAgents(root) {
       formStatus.textContent = error.message;
     }
   });
-  root.append(card('Create agent', [form]));
+  root.append(card('New agent', [form]));
   for (const agent of listed.agents ?? []) root.append(await agentCard(agent));
 }
 
@@ -599,16 +599,23 @@ async function renderAudit(root) {
   await load('');
 }
 
+const VIEWS = new Set(['agents', 'conversations', 'profile', 'admin', 'audit']);
+
+function namedView(value) {
+  return VIEWS.has(value) ? value : '';
+}
+
 async function show(name) {
   const root = document.getElementById('view');
   if (!root) return;
+  const view = namedView(name) || 'agents';
   root.replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
   try {
     root.replaceChildren();
-    if (name === 'agents') await renderAgents(root);
-    else if (name === 'conversations') await renderConversations(root);
-    else if (name === 'profile') await renderProfile(root);
-    else if (name === 'admin') await renderAdmin(root);
+    if (view === 'agents') await renderAgents(root);
+    else if (view === 'conversations') await renderConversations(root);
+    else if (view === 'profile') await renderProfile(root);
+    else if (view === 'admin') await renderAdmin(root);
     else await renderAudit(root);
   } catch (error) {
     root.replaceChildren(el('p', { class: 'warn', text: error.message }));
@@ -628,15 +635,68 @@ async function bootApp() {
     return;
   }
   for (const button of document.querySelectorAll('[data-view]')) {
-    button.addEventListener('click', () => show(button.getAttribute('data-view')));
+    button.addEventListener('click', () => {
+      const name = namedView(button.getAttribute('data-view'));
+      if (!name) return;
+      const next = `#${name}`;
+      if (location.hash !== next) history.replaceState(null, '', next);
+      show(name);
+    });
   }
   document.getElementById('logout')?.addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST', body: {} });
     location.href = `${base}/login`;
   });
-  show('agents');
+  show(namedView(location.hash.replace(/^#/, '')) || 'agents');
+}
+
+function openOnboarding(name) {
+  if (name !== 'grok' && name !== 'dot') return;
+  for (const button of document.querySelectorAll('[data-onboard]')) {
+    button.setAttribute('aria-pressed', button.getAttribute('data-onboard') === name ? 'true' : 'false');
+  }
+  for (const panel of document.querySelectorAll('[data-onboard-panel]')) {
+    panel.hidden = panel.getAttribute('data-onboard-panel') !== name;
+  }
+}
+
+async function copyOnboarding(button) {
+  const id = button.getAttribute('data-copy');
+  const node = id ? document.getElementById(id) : null;
+  const text = node?.textContent ?? '';
+  if (!text || !node) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    button.textContent = 'Copied';
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+}
+
+function bootOnboarding() {
+  const root = document.getElementById('onboarding');
+  if (!root) return;
+  for (const button of root.querySelectorAll('[data-onboard]')) {
+    button.addEventListener('click', () => openOnboarding(button.getAttribute('data-onboard')));
+  }
+  for (const button of root.querySelectorAll('[data-copy]')) {
+    button.addEventListener('click', () => copyOnboarding(button));
+  }
+  document.getElementById('logout')?.addEventListener('click', async () => {
+    try {
+      await api('/api/auth/logout', { method: 'POST', body: {} });
+    } catch {
+      /* session already ended */
+    }
+    location.href = `${base}/login`;
+  });
 }
 
 document.getElementById('register-form')?.addEventListener('submit', registerFlow);
 document.getElementById('login-form')?.addEventListener('submit', loginFlow);
 bootApp();
+bootOnboarding();

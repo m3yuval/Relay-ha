@@ -173,7 +173,7 @@ describe('oauth authorize form-action', () => {
   it('keeps form-action self on non-authorize routes', async () => {
     const test = await createTestApp();
     try {
-      for (const url of ['/', '/app', '/login', '/register', '/agents', '/api/agents', '/healthz']) {
+      for (const url of ['/', '/app', '/onboarding', '/login', '/register', '/logo.png', '/favicon.png', '/agents', '/api/agents', '/healthz']) {
         const response = await api(test.app, { url });
         expect(csp(response)).toBe(STRICT);
         expect(csp(response)).toContain("form-action 'self'");

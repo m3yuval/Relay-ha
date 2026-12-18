@@ -5,8 +5,8 @@ import { AppError } from './errors.js';
 import { formOriginAllowed, uiBase, wantsJson } from './origin.js';
 import { approveAuthorization, authorizationServerMetadata, beginAuthorization, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
 import { asObject } from './validate.js';
-import { readAsset } from './ui/assets.js';
-import { appPage, consentPage, loginPage, registerPage } from './ui/html.js';
+import { readAsset, readBinaryAsset } from './ui/assets.js';
+import { appPage, consentPage, loginPage, onboardingPage, registerPage } from './ui/html.js';
 
 export function registerPages(ctx: Ctx): void {
   const html = (reply: FastifyReply, body: string) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(body);
@@ -41,8 +41,17 @@ export function registerPages(ctx: Ctx): void {
   ctx.app.get('/login', async (req, reply) => html(reply, loginPage(req, ctx.config)));
   ctx.app.get('/register', async (req, reply) => html(reply, registerPage(req, ctx.config)));
   ctx.app.get('/app', async (req, reply) => html(reply, appPage(req, ctx.config)));
+  ctx.app.get('/onboarding', async (req, reply) => {
+    if (!readUser(ctx, req)) {
+      if (wantsJson(req)) throw new AppError(401, 'login_required', 'Sign in with your passkey.');
+      return reply.redirect(located(req, ctx, '/login?return=/onboarding'));
+    }
+    return html(reply, onboardingPage(req, ctx.config));
+  });
   ctx.app.get('/assets/app.js', async (_req, reply) => reply.type('text/javascript; charset=utf-8').header('cache-control', 'no-store').send(readAsset('app.js')));
   ctx.app.get('/assets/app.css', async (_req, reply) => reply.type('text/css; charset=utf-8').header('cache-control', 'no-store').send(readAsset('app.css')));
+  ctx.app.get('/logo.png', async (_req, reply) => reply.type('image/png').header('cache-control', 'public, max-age=86400').send(readBinaryAsset('logo.png')));
+  ctx.app.get('/favicon.png', async (_req, reply) => reply.type('image/png').header('cache-control', 'public, max-age=86400').send(readBinaryAsset('favicon.png')));
 }
 
 async function authorizeGet(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {

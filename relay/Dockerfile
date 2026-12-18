@@ -16,6 +16,8 @@ RUN npm run build \
   && npm prune --omit=dev \
   && rm -rf src scripts tsconfig.json
 
+COPY app/src/ui/logo.png app/src/ui/favicon.png ./dist/ui/
+
 ENV NODE_ENV=production \
   DATA_DIR=/data \
   PORT=8787 \
