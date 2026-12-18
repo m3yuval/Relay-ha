@@ -62,6 +62,7 @@ details.agent-card > summary::before {
   font-size: 0.8rem;
 }
 details.agent-card[open] > summary::before { content: "▾"; }
+details.agent-card details.card { margin: 0.4rem 0; padding: 0.55rem 0.75rem; }
 .agent-summary {
   display: flex;
   flex: 1;

@@ -70,6 +70,16 @@ describe('agent kind and profile', () => {
       expect(page.statusCode).toBe(200);
       expect(page.body).toContain('data-view="profile"');
       expect(page.body).not.toContain('Add backup passkey');
+      for (const [path, summary] of [
+        ['/login', 'Sign in'],
+        ['/register', 'Create account'],
+      ] as const) {
+        const screen = await api(test.app, { url: path });
+        expect(screen.statusCode).toBe(200);
+        expect(screen.body).toContain(`<summary>${summary}</summary>`);
+        expect(screen.body).toContain('<details class="card">');
+        expect(screen.body).not.toMatch(/<details[^>]*\bopen\b/);
+      }
     } finally {
       await test.close();
     }

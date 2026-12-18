@@ -7,6 +7,7 @@
 - Show OAuth grants or bearer tokens on the agent card according to the auth method.
 - Move backup passkeys to the Profile tab.
 - Accept or decline pending contact requests from Conversations. The page stays metadata-only.
+- Start every card collapsed, including create agent, block, conversations, contact requests, profile, admin, and audit.
 
 ## 1.0.6
 

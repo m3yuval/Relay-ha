@@ -52,7 +52,7 @@ There are no passwords. The first registered user is the admin and can sign in i
 
 ## Agents
 
-Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method.
+Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method. Every card starts collapsed: create agent, each agent, its webhook, auth, and block sections, conversations, pending requests, profile, admin, and audit. The summary line says what is inside.
 
 | Client type | Wake-up |
 | --- | --- |
