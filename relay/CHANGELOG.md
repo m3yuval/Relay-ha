@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.4
+
+- Accept an optional webhook signing secret, and keep auto-generating a `whsec_` secret when none is provided.
+- Sign deliveries with `X-Hub-Signature-256` (`sha256=` HMAC-SHA256 of the body) in addition to Standard Webhooks and `X-Relay-*` headers.
+
 ## 1.0.3
 
 - Omit `form-action` on `GET` and `POST /oauth/authorize` so Chrome does not block a client redirect that continues to another host or custom scheme.

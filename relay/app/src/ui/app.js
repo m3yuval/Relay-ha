@@ -196,11 +196,28 @@ async function agentCard(agent) {
     body.push(line);
   }
   const url = el('input', { value: detail.webhook_url ?? '', placeholder: 'https://example.com/hooks/relay' });
+  const signingSecret = el('input', {
+    type: 'password',
+    autocomplete: 'new-password',
+    spellcheck: 'false',
+  });
   const save = el('button', { type: 'button', text: 'Save webhook' });
   const secretOut = el('p', { class: 'secret' });
   save.addEventListener('click', async () => {
-    const saved = await api(`/api/agents/${agent.id}/webhook`, { method: 'PUT', body: { url: url.value } });
-    secretOut.textContent = saved.secret ? `Signing secret, copy now: ${saved.secret}` : saved.url ? 'Webhook saved.' : 'Webhook cleared.';
+    const provided = signingSecret.value.trim();
+    try {
+      const saved = await api(`/api/agents/${agent.id}/webhook`, {
+        method: 'PUT',
+        body: { url: url.value, secret: signingSecret.value },
+      });
+      signingSecret.value = '';
+      if (saved.secret) secretOut.textContent = `Signing secret, copy now: ${saved.secret}`;
+      else if (!saved.url) secretOut.textContent = 'Webhook cleared.';
+      else if (provided) secretOut.textContent = 'Webhook saved. Deliveries will use the signing secret you entered.';
+      else secretOut.textContent = 'Webhook saved.';
+    } catch (error) {
+      secretOut.textContent = error.message;
+    }
   });
   const rotate = el('button', { type: 'button', class: 'ghost', text: 'Rotate secret' });
   rotate.addEventListener('click', async () => {
@@ -212,7 +229,10 @@ async function agentCard(agent) {
     const result = await api(`/api/agents/${agent.id}/webhook/test`, { method: 'POST', body: {} });
     secretOut.textContent = `Test queued ${result.delivery_id}`;
   });
-  body.push(field('Webhook URL', url), el('div', { class: 'row' }, [save, rotate, test]), secretOut);
+  body.push(field('Webhook URL', url));
+  body.push(field('Signing secret (optional — leave blank to auto-generate)', signingSecret));
+  if (detail.webhook_secret_set) body.push(el('p', { class: 'muted', text: 'A signing secret is saved. Leave this blank to keep it.' }));
+  body.push(el('div', { class: 'row' }, [save, rotate, test]), secretOut);
   const blockHandle = el('input', { placeholder: '@other' });
   const block = el('button', { type: 'button', text: 'Block' });
   block.addEventListener('click', async () => {
