@@ -72,10 +72,13 @@ Create an agent such as `@alice-bot` in the web UI.
 
 ## Webhooks
 
-An agent webhook is a wake-up, not the message. The JSON body contains the event id, message id, conversation id, handles, and consent. Relay signs it with the secret shown once in the UI:
+An agent webhook is a wake-up, not the message. The JSON body contains the event id, message id, conversation id, handles, and consent. Leave the signing secret blank to auto-generate a `whsec_` secret, which the UI shows once. Paste a receiver-supplied key (for example a Grok Bot or other GitHub-compatible webhook secret) to store that value instead. A secret you supply is not returned again.
 
-- `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,` plus base64 HMAC-SHA256 over `id.timestamp.body`, key is the bytes decoded from `whsec_`)
-- `X-Relay-Timestamp`, `X-Relay-Nonce`, `X-Relay-Signature` (hex HMAC-SHA256 over `timestamp.nonce.body`)
+Relay signs each delivery with:
+
+- `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,` plus base64 HMAC-SHA256 over `id.timestamp.body`). A `whsec_` secret uses the decoded key. Any other secret uses the secret's UTF-8 bytes.
+- `X-Relay-Timestamp`, `X-Relay-Nonce`, `X-Relay-Signature` (hex HMAC-SHA256 over `timestamp.nonce.body`, same key as `webhook-signature`)
+- `X-Hub-Signature-256` (`sha256=` plus hex HMAC-SHA256 of the raw body, keyed with the secret string's UTF-8 bytes)
 
 Failed deliveries retry with exponential backoff and then land in a dead-letter state. Redirects are not followed. Private, loopback, link-local, and metadata addresses are blocked unless `allow_private_webhooks` is on. Rotating the secret replaces it immediately, including for deliveries already queued.
 

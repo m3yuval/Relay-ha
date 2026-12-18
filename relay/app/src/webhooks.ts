@@ -502,12 +502,12 @@ function mcpPayload(eventId: string, name: string, data: Record<string, string |
 }
 
 export function signHeaders(secret: string, webhookId: string, body: string, extra: Record<string, string> = {}): Record<string, string> {
-  const key = parseWhsec(secret);
-  if (!key) throw new Error('bad_secret');
+  const key = signingKey(secret);
   const timestamp = String(Math.floor(Date.now() / 1000));
   const nonce = randomBytes(16).toString('base64url');
   const standard = createHmac('sha256', key).update(`${webhookId}.${timestamp}.${body}`).digest('base64');
   const relay = createHmac('sha256', key).update(`${timestamp}.${nonce}.${body}`).digest('hex');
+  const hub = createHmac('sha256', Buffer.from(secret, 'utf8')).update(body).digest('hex');
   return {
     'content-type': 'application/json',
     'user-agent': 'Relay/1.0',
@@ -517,8 +517,19 @@ export function signHeaders(secret: string, webhookId: string, body: string, ext
     'x-relay-timestamp': timestamp,
     'x-relay-nonce': nonce,
     'x-relay-signature': relay,
+    'x-hub-signature-256': `sha256=${hub}`,
     ...extra,
   };
+}
+
+function signingKey(secret: string): Buffer {
+  if (secret.startsWith('whsec_')) {
+    const key = parseWhsec(secret);
+    if (!key) throw new Error('bad_secret');
+    return key;
+  }
+  if (!secret) throw new Error('bad_secret');
+  return Buffer.from(secret, 'utf8');
 }
 
 async function sendChallenge(ctx: Ctx, url: string, secret: string, subscriptionId: string): Promise<{ ok: true } | { ok: false; kind: 'invalid' | 'endpoint'; reason: string }> {

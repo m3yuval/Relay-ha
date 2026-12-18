@@ -116,7 +116,8 @@ export function registerHuman(ctx: Ctx): void {
     });
     app.put('/api/agents/:id/webhook', async (req) => {
       const user = requireUser(ctx, req);
-      return setWebhook(ctx, user, param(req, 'id'), bodyOf(req).url ?? null);
+      const body = bodyOf(req);
+      return setWebhook(ctx, user, param(req, 'id'), body.url ?? null, body.secret);
     });
     app.post('/api/agents/:id/webhook/rotate', async (req) => rotateWebhookSecret(ctx, requireUser(ctx, req), param(req, 'id')));
     app.post('/api/agents/:id/webhook/test', async (req) => testWebhook(ctx, requireUser(ctx, req), param(req, 'id')));

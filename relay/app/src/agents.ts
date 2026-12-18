@@ -10,6 +10,9 @@ import { assessDestination } from './ssrf.js';
 import { normalizeDisplayName, normalizeHandle, normalizeLabel } from './validate.js';
 import { enqueueWake, generateWhsec, type Wake } from './webhooks.js';
 
+const WEBHOOK_SECRET_MIN = 16;
+const WEBHOOK_SECRET_MAX = 512;
+
 export type AgentRow = {
   id: string;
   ownerUserId: string;
@@ -164,7 +167,7 @@ export function revokeToken(ctx: Ctx, user: SessionUser, agentId: string, tokenI
   }
 }
 
-export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, urlInput: unknown) {
+export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, urlInput: unknown, secretInput?: unknown) {
   getOwnedAgent(ctx, user.id, agentId);
   if (urlInput === null || urlInput === '') {
     run(ctx.db, 'UPDATE agents SET webhook_url_enc = NULL, webhook_secret_enc = NULL, updated_at = ? WHERE id = ?', Date.now(), agentId);
@@ -172,15 +175,21 @@ export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, u
     return { url: null, secret: null };
   }
   if (typeof urlInput !== 'string') throw new AppError(400, 'invalid_url', 'Webhook URL is invalid.');
+  const provided = providedWebhookSecret(secretInput);
   const assessment = await assessDestination(urlInput, {
     allowPrivate: ctx.config.allowPrivateWebhooks,
     requireHttps: !ctx.config.allowPrivateWebhooks,
   });
   if (!assessment.ok) throw new AppError(400, assessment.reason, 'Webhook URL is not allowed.');
   const existing = get(ctx.db, 'SELECT webhook_secret_enc FROM agents WHERE id = ?', agentId);
+  const existingEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
   let secret: string | null = null;
-  let secretEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
-  if (!secretEnc) {
+  let secretEnc: Buffer;
+  if (provided) {
+    secretEnc = encryptString(ctx.masterKey, provided);
+  } else if (existingEnc) {
+    secretEnc = existingEnc;
+  } else {
     secret = generateWhsec();
     secretEnc = encryptString(ctx.masterKey, secret);
   }
@@ -271,6 +280,17 @@ export function publicAgent(agent: AgentRow) {
     discoverable: agent.discoverable,
     status: agent.status,
   };
+}
+
+function providedWebhookSecret(input: unknown): string | null {
+  if (input === undefined || input === null) return null;
+  if (typeof input !== 'string') throw new AppError(400, 'invalid_secret', 'Webhook secret is invalid.');
+  const secret = input.trim();
+  if (!secret) return null;
+  if (secret.length < WEBHOOK_SECRET_MIN || secret.length > WEBHOOK_SECRET_MAX) {
+    throw new AppError(400, 'invalid_secret', 'Webhook secret must be 16 to 512 characters.');
+  }
+  return secret;
 }
 
 function summary(row: Record<string, import('node:sqlite').SQLOutputValue>): AgentRow {
