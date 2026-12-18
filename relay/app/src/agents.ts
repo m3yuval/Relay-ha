@@ -2,7 +2,7 @@ import { audit } from './audit.js';
 import type { SessionUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { decryptString, encryptString } from './crypto.js';
-import { all, get, int, maybeBlob, maybeInt, run, text } from './db.js';
+import { all, get, int, maybeBlob, maybeInt, maybeText, run, text } from './db.js';
 import { AppError } from './errors.js';
 import { atHandle, iso, newId, newToken, sha256Hex, tokenHint } from './ids.js';
 import { consume } from './rate.js';
@@ -114,6 +114,7 @@ export function agentDetail(ctx: Ctx, userId: string, agentId: string) {
     ...publicAgent(summary(row)),
     webhook_url: webhookUrl,
     webhook_secret_set: maybeBlob(row, 'webhook_secret_enc') !== null,
+    webhook_auth_mode: webhookAuthMode(maybeText(row, 'webhook_auth_mode')),
     tokens,
     blocks,
     grants,
@@ -167,22 +168,40 @@ export function revokeToken(ctx: Ctx, user: SessionUser, agentId: string, tokenI
   }
 }
 
-export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, urlInput: unknown, secretInput?: unknown) {
+export async function setWebhook(
+  ctx: Ctx,
+  user: SessionUser,
+  agentId: string,
+  urlInput: unknown,
+  secretInput?: unknown,
+  authModeInput?: unknown,
+) {
   getOwnedAgent(ctx, user.id, agentId);
   if (urlInput === null || urlInput === '') {
-    run(ctx.db, 'UPDATE agents SET webhook_url_enc = NULL, webhook_secret_enc = NULL, updated_at = ? WHERE id = ?', Date.now(), agentId);
+    run(
+      ctx.db,
+      `UPDATE agents SET webhook_url_enc = NULL, webhook_secret_enc = NULL, webhook_auth_mode = 'signature', updated_at = ? WHERE id = ?`,
+      Date.now(),
+      agentId,
+    );
     audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.configured', status: 'cleared' });
-    return { url: null, secret: null };
+    return { url: null, secret: null, webhook_auth_mode: 'signature' as const };
   }
   if (typeof urlInput !== 'string') throw new AppError(400, 'invalid_url', 'Webhook URL is invalid.');
   const provided = providedWebhookSecret(secretInput);
+  const requestedMode = requestedAuthMode(authModeInput);
+  const existing = get(ctx.db, 'SELECT webhook_secret_enc, webhook_auth_mode FROM agents WHERE id = ?', agentId);
+  const existingEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
+  const existingMode = webhookAuthMode(existing ? maybeText(existing, 'webhook_auth_mode') : null);
+  const authMode = requestedMode ?? (impliesBearer(secretInput) ? 'bearer' : existingMode);
+  if (authMode === 'bearer' && !provided && !existingEnc) {
+    throw new AppError(400, 'secret_required', 'Bearer webhooks require a webhook key.');
+  }
   const assessment = await assessDestination(urlInput, {
     allowPrivate: ctx.config.allowPrivateWebhooks,
     requireHttps: !ctx.config.allowPrivateWebhooks,
   });
   if (!assessment.ok) throw new AppError(400, assessment.reason, 'Webhook URL is not allowed.');
-  const existing = get(ctx.db, 'SELECT webhook_secret_enc FROM agents WHERE id = ?', agentId);
-  const existingEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
   let secret: string | null = null;
   let secretEnc: Buffer;
   if (provided) {
@@ -195,9 +214,10 @@ export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, u
   }
   run(
     ctx.db,
-    'UPDATE agents SET webhook_url_enc = ?, webhook_secret_enc = ?, updated_at = ? WHERE id = ?',
+    'UPDATE agents SET webhook_url_enc = ?, webhook_secret_enc = ?, webhook_auth_mode = ?, updated_at = ? WHERE id = ?',
     encryptString(ctx.masterKey, assessment.url.toString()),
     secretEnc,
+    authMode,
     Date.now(),
     agentId,
   );
@@ -210,7 +230,7 @@ export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, u
     status: 'ok',
     meta: { host: assessment.url.hostname },
   });
-  return { url: assessment.url.toString(), secret };
+  return { url: assessment.url.toString(), secret, webhook_auth_mode: authMode };
 }
 
 export function rotateWebhookSecret(ctx: Ctx, user: SessionUser, agentId: string): { secret: string } {
@@ -285,12 +305,35 @@ export function publicAgent(agent: AgentRow) {
 function providedWebhookSecret(input: unknown): string | null {
   if (input === undefined || input === null) return null;
   if (typeof input !== 'string') throw new AppError(400, 'invalid_secret', 'Webhook secret is invalid.');
-  const secret = input.trim();
+  const secret = stripBearerPrefix(input.trim());
   if (!secret) return null;
   if (secret.length < WEBHOOK_SECRET_MIN || secret.length > WEBHOOK_SECRET_MAX) {
     throw new AppError(400, 'invalid_secret', 'Webhook secret must be 16 to 512 characters.');
   }
   return secret;
+}
+
+function stripBearerPrefix(secret: string): string {
+  return secret.replace(/^bearer /i, '').trim();
+}
+
+function impliesBearer(input: unknown): boolean {
+  if (typeof input !== 'string') return false;
+  const trimmed = input.trim();
+  if (!trimmed) return false;
+  if (/^bearer /i.test(trimmed)) return true;
+  const secret = stripBearerPrefix(trimmed);
+  return secret.startsWith('crsr_') || secret.startsWith('crsr-');
+}
+
+function requestedAuthMode(input: unknown): 'signature' | 'bearer' | undefined {
+  if (input === undefined || input === null || input === '') return undefined;
+  if (input === 'signature' || input === 'bearer') return input;
+  throw new AppError(400, 'invalid_auth_mode', 'Webhook auth mode must be signature or bearer.');
+}
+
+function webhookAuthMode(value: string | null): 'signature' | 'bearer' {
+  return value === 'bearer' ? 'bearer' : 'signature';
 }
 
 function summary(row: Record<string, import('node:sqlite').SQLOutputValue>): AgentRow {

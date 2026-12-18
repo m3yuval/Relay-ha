@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.5
+
+- Add a Grok Bot webhook type that sends `Authorization: Bearer` and no signature headers.
+- Choose Grok Bot (Bearer) or Standard Webhooks when saving an agent webhook.
+- Show the webhook test button only after a webhook URL is saved.
+- Revoke API tokens and OAuth grants from a separate × control. The token hint and client id are not the button.
+- Show audit metadata such as delivery reason and HTTP status on each audit card.
+
 ## 1.0.4
 
 - Accept an optional webhook signing secret, and keep auto-generating a `whsec_` secret when none is provided.
