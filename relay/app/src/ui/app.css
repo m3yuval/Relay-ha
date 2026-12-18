@@ -57,6 +57,27 @@ input, select {
 .hint, .status, .muted { color: var(--muted); font-size: 0.92rem; }
 .warn { color: var(--warn); }
 .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.25rem 0.4rem 0.25rem 0;
+  padding: 0.12rem 0.2rem 0.12rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  max-width: 100%;
+}
+.pill span { cursor: default; }
+button.revoke {
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  border-radius: 999px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+.meta { margin: 0.2rem 0 0; font-size: 0.95rem; }
 code { font-family: ui-monospace, monospace; font-size: 0.88em; }
 .secret { word-break: break-all; }
 a { color: inherit; }

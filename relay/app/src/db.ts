@@ -140,6 +140,7 @@ CREATE TABLE agents (
   status TEXT NOT NULL CHECK (status IN ('active', 'blocked')),
   webhook_url_enc BLOB,
   webhook_secret_enc BLOB,
+  webhook_auth_mode TEXT NOT NULL DEFAULT 'signature',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -347,15 +348,30 @@ export function migrate(db: DB): void {
       applied_at INTEGER NOT NULL
     );
   `);
-  const current = get(db, 'SELECT MAX(version) AS version FROM schema_migrations');
-  const raw = current?.version;
-  const version = typeof raw === 'number' ? raw : typeof raw === 'bigint' ? Number(raw) : 0;
-  if (version < 1) {
+  if (schemaVersion(db) < 1) {
     transaction(db, () => {
       db.exec(SCHEMA_V1);
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 1, Date.now());
     });
   }
+  if (schemaVersion(db) < 2) {
+    transaction(db, () => {
+      ensureWebhookAuthMode(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 2, Date.now());
+    });
+  }
+}
+
+function schemaVersion(db: DB): number {
+  const current = get(db, 'SELECT MAX(version) AS version FROM schema_migrations');
+  const raw = current?.version;
+  return typeof raw === 'number' ? raw : typeof raw === 'bigint' ? Number(raw) : 0;
+}
+
+function ensureWebhookAuthMode(db: DB): void {
+  const columns = all(db, 'PRAGMA table_info(agents)');
+  if (columns.some((column) => column.name === 'webhook_auth_mode')) return;
+  db.exec(`ALTER TABLE agents ADD COLUMN webhook_auth_mode TEXT NOT NULL DEFAULT 'signature'`);
 }
 
 export function resetInflightDeliveries(db: DB): void {

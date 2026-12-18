@@ -12,7 +12,9 @@ function expectSignatures(headers: IncomingHttpHeaders | Record<string, string |
   expect(headers['x-relay-signature']).toBe(
     createHmac('sha256', key).update(`${headers['x-relay-timestamp']}.${headers['x-relay-nonce']}.${body}`).digest('hex'),
   );
-  expect(headers['x-hub-signature-256']).toBe(`sha256=${createHmac('sha256', Buffer.from(secret, 'utf8')).update(body).digest('hex')}`);
+      expect(headers['x-hub-signature-256']).toBe(`sha256=${createHmac('sha256', Buffer.from(secret, 'utf8')).update(body).digest('hex')}`);
+  expect(headers.authorization).toBeUndefined();
+  expect(headers['x-relay-delivery-id']).toBeUndefined();
 }
 
 function listen(handler: (req: IncomingMessage, body: string, res: import('node:http').ServerResponse) => void) {
@@ -170,32 +172,38 @@ describe('signed webhooks and SSRF', () => {
 
       const saved = await put({ url, secret: `  ${custom}  ` });
       expect(saved.statusCode).toBe(200);
-      expect(json<{ url: string; secret: string | null }>(saved)).toEqual({ url, secret: null });
+      expect(json<{ url: string; secret: string | null; webhook_auth_mode: string }>(saved)).toEqual({
+        url,
+        secret: null,
+        webhook_auth_mode: 'signature',
+      });
       expect(saved.body).not.toContain(custom);
-      const detail = json<{ webhook_url: string | null; webhook_secret_set: boolean }>(
+      const detail = json<{ webhook_url: string | null; webhook_secret_set: boolean; webhook_auth_mode: string }>(
         await api(test.app, { url: `/api/agents/${agent.agent.id}`, cookie: alice.cookie }),
       );
       expect(detail.webhook_url).toBe(url);
       expect(detail.webhook_secret_set).toBe(true);
+      expect(detail.webhook_auth_mode).toBe('signature');
       expect(JSON.stringify(detail)).not.toContain(custom);
 
       await api(test.app, { method: 'POST', url: `/api/agents/${agent.agent.id}/webhook/test`, cookie: alice.cookie, body: {} });
       await waitFor(() => hook.hits.length === 1);
       expectSignatures(hook.hits[0]!.headers, hook.hits[0]!.body, custom);
 
-      const kept = json<{ url: string; secret: string | null }>(await put({ url, secret: '   ' }));
-      expect(kept).toEqual({ url, secret: null });
+      const kept = json<{ url: string; secret: string | null; webhook_auth_mode: string }>(await put({ url, secret: '   ' }));
+      expect(kept).toEqual({ url, secret: null, webhook_auth_mode: 'signature' });
       await api(test.app, { method: 'POST', url: `/api/agents/${agent.agent.id}/webhook/test`, cookie: alice.cookie, body: {} });
       await waitFor(() => hook.hits.length === 2);
       expectSignatures(hook.hits[1]!.headers, hook.hits[1]!.body, custom);
 
-      const cleared = json<{ url: null; secret: null }>(await put({ url: '' }));
-      expect(cleared).toEqual({ url: null, secret: null });
-      const after = json<{ webhook_url: string | null; webhook_secret_set: boolean }>(
+      const cleared = json<{ url: null; secret: null; webhook_auth_mode: string }>(await put({ url: '' }));
+      expect(cleared).toEqual({ url: null, secret: null, webhook_auth_mode: 'signature' });
+      const after = json<{ webhook_url: string | null; webhook_secret_set: boolean; webhook_auth_mode: string }>(
         await api(test.app, { url: `/api/agents/${agent.agent.id}`, cookie: alice.cookie }),
       );
       expect(after.webhook_url).toBeNull();
       expect(after.webhook_secret_set).toBe(false);
+      expect(after.webhook_auth_mode).toBe('signature');
       const missing = await api(test.app, {
         method: 'POST',
         url: `/api/agents/${agent.agent.id}/webhook/test`,
@@ -213,6 +221,99 @@ describe('signed webhooks and SSRF', () => {
     } finally {
       await test.close();
       await hook.stop();
+    }
+  });
+});
+
+describe('bearer webhooks', () => {
+  it('stores a bearer key, strips a leading Bearer prefix, and delivers without signatures', async () => {
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    const hook = listen((_req, _body, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    const key = 'crsr_example_webhook_key_0001';
+    const dashed = 'crsr-example-webhook-key-0001';
+    try {
+      const port = await hook.start();
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const agent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const url = `http://127.0.0.1:${port}/hook`;
+      const put = (body: unknown) =>
+        api(test.app, { method: 'PUT', url: `/api/agents/${agent.agent.id}/webhook`, cookie: alice.cookie, body });
+
+      const missing = await put({ url, auth_mode: 'bearer' });
+      expect(missing.statusCode).toBe(400);
+      expect(json(missing)).toMatchObject({ error: 'secret_required', message: 'Bearer webhooks require a webhook key.' });
+
+      const saved = await put({ url, auth_mode: 'bearer', secret: `  Bearer ${key}  ` });
+      expect(saved.statusCode).toBe(200);
+      expect(json(saved)).toEqual({ url, secret: null, webhook_auth_mode: 'bearer' });
+      expect(saved.body).not.toContain(key);
+      const detail = json<{ webhook_url: string; webhook_secret_set: boolean; webhook_auth_mode: string }>(
+        await api(test.app, { url: `/api/agents/${agent.agent.id}`, cookie: alice.cookie }),
+      );
+      expect(detail.webhook_auth_mode).toBe('bearer');
+      expect(detail.webhook_secret_set).toBe(true);
+      expect(JSON.stringify(detail)).not.toContain(key);
+
+      await api(test.app, { method: 'POST', url: `/api/agents/${agent.agent.id}/webhook/test`, cookie: alice.cookie, body: {} });
+      await waitFor(() => hook.hits.length === 1);
+      const headers = hook.hits[0]!.headers;
+      expect(headers.authorization).toBe(`Bearer ${key}`);
+      expect(String(headers['content-type'])).toContain('application/json');
+      expect(String(headers['user-agent'])).toBe('Relay/1.0');
+      expect(String(headers['x-relay-delivery-id'])).toMatch(/^msg_/);
+      expect(headers['webhook-signature']).toBeUndefined();
+      expect(headers['x-hub-signature-256']).toBeUndefined();
+      expect(headers['webhook-id']).toBeUndefined();
+      expect(headers['x-relay-signature']).toBeUndefined();
+
+      const inferred = json<{ webhook_auth_mode: string }>(await put({ url, secret: dashed }));
+      expect(inferred.webhook_auth_mode).toBe('bearer');
+      await api(test.app, { method: 'POST', url: `/api/agents/${agent.agent.id}/webhook/test`, cookie: alice.cookie, body: {} });
+      await waitFor(() => hook.hits.length === 2);
+      expect(hook.hits[1]!.headers.authorization).toBe(`Bearer ${dashed}`);
+      expect(hook.hits[1]!.headers['webhook-signature']).toBeUndefined();
+
+      const explicit = json<{ webhook_auth_mode: string; secret: string | null }>(
+        await put({ url, auth_mode: 'signature', secret: 'example-webhook-secret' }),
+      );
+      expect(explicit).toEqual({ url, secret: null, webhook_auth_mode: 'signature' });
+      await api(test.app, { method: 'POST', url: `/api/agents/${agent.agent.id}/webhook/test`, cookie: alice.cookie, body: {} });
+      await waitFor(() => hook.hits.length === 3);
+      expectSignatures(hook.hits[2]!.headers, hook.hits[2]!.body, 'example-webhook-secret');
+
+      const cleared = json<{ url: null; secret: null; webhook_auth_mode: string }>(await put({ url: null }));
+      expect(cleared).toEqual({ url: null, secret: null, webhook_auth_mode: 'signature' });
+      const after = json<{ webhook_url: string | null; webhook_secret_set: boolean; webhook_auth_mode: string }>(
+        await api(test.app, { url: `/api/agents/${agent.agent.id}`, cookie: alice.cookie }),
+      );
+      expect(after.webhook_url).toBeNull();
+      expect(after.webhook_secret_set).toBe(false);
+      expect(after.webhook_auth_mode).toBe('signature');
+    } finally {
+      await test.close();
+      await hook.stop();
+    }
+  });
+
+  it('rejects an unknown auth mode and a bearer prefix that leaves the key too short', async () => {
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const agent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const url = 'http://127.0.0.1:9/hook';
+      const put = (body: unknown) =>
+        api(test.app, { method: 'PUT', url: `/api/agents/${agent.agent.id}/webhook`, cookie: alice.cookie, body });
+      const unknown = await put({ url, auth_mode: 'basic', secret: 'example-webhook-secret' });
+      expect(unknown.statusCode).toBe(400);
+      expect(json(unknown).error).toBe('invalid_auth_mode');
+      const short = await put({ url, auth_mode: 'bearer', secret: 'BEARER short-key' });
+      expect(short.statusCode).toBe(400);
+      expect(json(short).error).toBe('invalid_secret');
+    } finally {
+      await test.close();
     }
   });
 });

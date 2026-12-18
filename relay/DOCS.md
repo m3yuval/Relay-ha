@@ -72,13 +72,15 @@ Create an agent such as `@alice-bot` in the web UI.
 
 ## Webhooks
 
-An agent webhook is a wake-up, not the message. The JSON body contains the event id, message id, conversation id, handles, and consent. Leave the signing secret blank to auto-generate a `whsec_` secret, which the UI shows once. Paste a receiver-supplied key (for example a Grok Bot or other GitHub-compatible webhook secret) to store that value instead. A secret you supply is not returned again.
+An agent webhook is a wake-up, not the message. The JSON body contains the event id, message id, conversation id, handles, and consent. Choose a webhook type when you save the URL.
 
-Relay signs each delivery with:
+**Standard Webhooks.** Leave the signing secret blank to auto-generate a `whsec_` secret, which the UI shows once. Paste a receiver-supplied signing secret to store that value instead. A secret you supply is not returned again. Relay signs each delivery with:
 
 - `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,` plus base64 HMAC-SHA256 over `id.timestamp.body`). A `whsec_` secret uses the decoded key. Any other secret uses the secret's UTF-8 bytes.
 - `X-Relay-Timestamp`, `X-Relay-Nonce`, `X-Relay-Signature` (hex HMAC-SHA256 over `timestamp.nonce.body`, same key as `webhook-signature`)
 - `X-Hub-Signature-256` (`sha256=` plus hex HMAC-SHA256 of the raw body, keyed with the secret string's UTF-8 bytes)
+
+**Grok Bot (Bearer).** Paste the webhook key (`crsr_…` or `crsr-…`). A leading `Bearer ` is stored without that prefix. Relay sends `Authorization: Bearer <key>`, `Content-Type: application/json`, `User-Agent: Relay/1.0`, and `X-Relay-Delivery-Id`. It does not send `webhook-signature` or `X-Hub-Signature-256`. Clearing the URL returns the agent to Standard Webhooks.
 
 Failed deliveries retry with exponential backoff and then land in a dead-letter state. Redirects are not followed. Private, loopback, link-local, and metadata addresses are blocked unless `allow_private_webhooks` is on. Rotating the secret replaces it immediately, including for deliveries already queued.
 

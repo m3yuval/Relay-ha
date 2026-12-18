@@ -184,54 +184,86 @@ async function agentCard(agent) {
   });
   body.push(el('div', { class: 'row' }, [tokenLabel, tokenButton]), tokenOut);
   for (const token of detail.tokens) {
-    const line = el('div', { class: 'row' }, [el('span', { text: `${token.label} ····${token.hint}${token.revoked_at ? ' revoked' : ''}` })]);
-    if (!token.revoked_at) {
-      const revoke = el('button', { type: 'button', class: 'ghost', text: 'Revoke' });
-      revoke.addEventListener('click', async () => {
-        await api(`/api/agents/${agent.id}/tokens/${token.id}/revoke`, { method: 'POST', body: {} });
-        document.querySelector('[data-view="agents"]').click();
-      });
-      line.append(revoke);
+    if (token.revoked_at) {
+      body.push(el('div', { class: 'pill' }, [el('span', { text: `${token.label} · revoked` })]));
+      continue;
     }
-    body.push(line);
+    body.push(
+      revokePill(token.label, async () => {
+        await api(`/api/agents/${agent.id}/tokens/${token.id}/revoke`, { method: 'POST', body: {} });
+      }),
+    );
   }
   const url = el('input', { value: detail.webhook_url ?? '', placeholder: 'https://example.com/hooks/relay' });
+  const authMode = el('select');
+  authMode.append(
+    el('option', { value: 'bearer', text: 'Grok Bot (Bearer)' }),
+    el('option', { value: 'signature', text: 'Standard Webhooks (Generic)' }),
+  );
+  authMode.value = detail.webhook_auth_mode === 'bearer' ? 'bearer' : 'signature';
   const signingSecret = el('input', {
     type: 'password',
     autocomplete: 'new-password',
     spellcheck: 'false',
   });
+  const secretCaption = document.createTextNode('');
+  const secretField = el('label', {}, [secretCaption, signingSecret]);
+  const savedHint = el('p', { class: 'muted', hidden: !detail.webhook_secret_set });
   const save = el('button', { type: 'button', text: 'Save webhook' });
   const secretOut = el('p', { class: 'secret' });
+  const rotate = el('button', { type: 'button', class: 'ghost', text: 'Rotate secret' });
+  const test = el('button', { type: 'button', class: 'ghost', text: 'Test', hidden: !detail.webhook_url });
+  function syncWebhookFields() {
+    const bearer = authMode.value === 'bearer';
+    secretCaption.data = bearer ? 'Webhook key (starts with crsr...)' : 'Signing secret (optional — leave blank to auto-generate)';
+    signingSecret.placeholder = bearer ? 'crsr_...' : '';
+    rotate.hidden = bearer;
+    if (detail.webhook_secret_set) {
+      savedHint.hidden = false;
+      savedHint.textContent = bearer
+        ? 'A webhook key is saved. Leave this blank to keep it.'
+        : 'A signing secret is saved. Leave this blank to keep it.';
+    } else {
+      savedHint.hidden = true;
+      savedHint.textContent = '';
+    }
+  }
+  authMode.addEventListener('change', syncWebhookFields);
+  syncWebhookFields();
   save.addEventListener('click', async () => {
     const provided = signingSecret.value.trim();
     try {
       const saved = await api(`/api/agents/${agent.id}/webhook`, {
         method: 'PUT',
-        body: { url: url.value, secret: signingSecret.value },
+        body: { url: url.value, secret: signingSecret.value, auth_mode: authMode.value },
       });
       signingSecret.value = '';
-      if (saved.secret) secretOut.textContent = `Signing secret, copy now: ${saved.secret}`;
+      detail.webhook_url = saved.url;
+      detail.webhook_secret_set = saved.url ? Boolean(provided || saved.secret || detail.webhook_secret_set) : false;
+      if (saved.webhook_auth_mode === 'bearer' || saved.webhook_auth_mode === 'signature') authMode.value = saved.webhook_auth_mode;
+      test.hidden = !saved.url;
+      syncWebhookFields();
+      if (saved.secret) secretOut.textContent = authMode.value === 'bearer' ? `Webhook key, copy now: ${saved.secret}` : `Signing secret, copy now: ${saved.secret}`;
       else if (!saved.url) secretOut.textContent = 'Webhook cleared.';
+      else if (provided && authMode.value === 'bearer') secretOut.textContent = 'Webhook saved. Deliveries will use the webhook key you entered.';
       else if (provided) secretOut.textContent = 'Webhook saved. Deliveries will use the signing secret you entered.';
       else secretOut.textContent = 'Webhook saved.';
     } catch (error) {
       secretOut.textContent = error.message;
     }
   });
-  const rotate = el('button', { type: 'button', class: 'ghost', text: 'Rotate secret' });
   rotate.addEventListener('click', async () => {
     const rotated = await api(`/api/agents/${agent.id}/webhook/rotate`, { method: 'POST', body: {} });
     secretOut.textContent = `New signing secret, copy now: ${rotated.secret}`;
   });
-  const test = el('button', { type: 'button', class: 'ghost', text: 'Test' });
   test.addEventListener('click', async () => {
     const result = await api(`/api/agents/${agent.id}/webhook/test`, { method: 'POST', body: {} });
     secretOut.textContent = `Test queued ${result.delivery_id}`;
   });
   body.push(field('Webhook URL', url));
-  body.push(field('Signing secret (optional — leave blank to auto-generate)', signingSecret));
-  if (detail.webhook_secret_set) body.push(el('p', { class: 'muted', text: 'A signing secret is saved. Leave this blank to keep it.' }));
+  body.push(field('Webhook type', authMode));
+  body.push(secretField);
+  body.push(savedHint);
   body.push(el('div', { class: 'row' }, [save, rotate, test]), secretOut);
   const blockHandle = el('input', { placeholder: '@other' });
   const block = el('button', { type: 'button', text: 'Block' });
@@ -249,12 +281,11 @@ async function agentCard(agent) {
     body.push(undo);
   }
   for (const grant of detail.grants) {
-    const revoke = el('button', { type: 'button', class: 'ghost', text: `Revoke grant ${grant.client_id}` });
-    revoke.addEventListener('click', async () => {
-      await api(`/api/oauth/grants/${grant.id}/revoke`, { method: 'POST', body: {} });
-      document.querySelector('[data-view="agents"]').click();
-    });
-    body.push(revoke);
+    body.push(
+      revokePill(`OAuth connection · ${grant.scope}`, async () => {
+        await api(`/api/oauth/grants/${grant.id}/revoke`, { method: 'POST', body: {} });
+      }),
+    );
   }
   const backup = el('button', { type: 'button', class: 'ghost', text: 'Add backup passkey' });
   backup.addEventListener('click', async () => {
@@ -306,6 +337,45 @@ async function renderAdmin(root) {
   }
 }
 
+function revokePill(label, run) {
+  const button = el('button', {
+    type: 'button',
+    class: 'revoke',
+    text: '×',
+    title: 'Revoke',
+    'aria-label': 'Revoke',
+  });
+  button.addEventListener('click', async (event) => {
+    event.stopPropagation();
+    if (!window.confirm('Revoke this access?')) return;
+    await run();
+    document.querySelector('[data-view="agents"]').click();
+  });
+  return el('div', { class: 'pill' }, [el('span', { text: label }), button]);
+}
+
+function metaSummary(meta) {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return '';
+  const parts = [];
+  const seen = new Set();
+  const take = (key, format) => {
+    if (!Object.prototype.hasOwnProperty.call(meta, key)) return;
+    seen.add(key);
+    const value = meta[key];
+    if (value === null || value === undefined || value === '') return;
+    parts.push(format ? format(value) : String(value));
+  };
+  take('reason');
+  take('http_status');
+  take('attempt', (value) => `attempt ${value}`);
+  take('host');
+  for (const [key, value] of Object.entries(meta)) {
+    if (seen.has(key) || value === null || value === undefined || value === '' || typeof value === 'object') continue;
+    parts.push(`${key} ${value}`);
+  }
+  return parts.join(' · ');
+}
+
 function action(label, run) {
   const button = el('button', { type: 'button', class: 'ghost', text: label });
   button.addEventListener('click', async () => {
@@ -326,12 +396,13 @@ async function renderAudit(root) {
     const query = eventType ? `?event_type=${encodeURIComponent(eventType)}` : '';
     const data = await api(`/api/audit${query}`);
     for (const event of data.events) {
-      list.append(
-        card(event.event_type, [
-          el('p', { text: `${event.status} · ${event.actor_type}` }),
-          el('p', { class: 'muted', text: event.ts }),
-        ]),
-      );
+      const nodes = [
+        el('p', { text: `${event.status} · ${event.actor_type}` }),
+        el('p', { class: 'muted', text: event.ts }),
+      ];
+      const summary = metaSummary(event.meta);
+      if (summary) nodes.push(el('p', { class: 'meta', text: summary }));
+      list.append(card(event.event_type, nodes));
     }
   }
   await load('');

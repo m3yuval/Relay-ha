@@ -342,8 +342,7 @@ async function deliver(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): Prom
       finish(ctx, job, attempts, { ok: false, reason: target.reason }, false);
       return;
     }
-    const headers = signHeaders(target.secret, text(job, 'webhook_id'), text(job, 'payload_json'));
-    if (target.subscriptionId) headers['x-mcp-subscription-id'] = target.subscriptionId;
+    const headers = deliveryHeaders(target, text(job, 'webhook_id'), text(job, 'payload_json'));
     const result = await postJson(target.url, text(job, 'payload_json'), headers, {
       allowPrivate: ctx.config.allowPrivateWebhooks,
       requireHttps: !ctx.config.allowPrivateWebhooks,
@@ -418,10 +417,22 @@ function finish(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>, attempts: nu
   });
 }
 
-function resolveTarget(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): { ok: true; url: string; secret: string; subscriptionId: string | null } | { ok: false; reason: string } {
+type DeliveryTarget = {
+  ok: true;
+  url: string;
+  secret: string;
+  subscriptionId: string | null;
+  authMode: 'signature' | 'bearer';
+};
+
+function resolveTarget(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): DeliveryTarget | { ok: false; reason: string } {
   try {
     if (text(job, 'target_kind') === 'agent_webhook') {
-      const agent = get(ctx.db, 'SELECT webhook_url_enc, webhook_secret_enc FROM agents WHERE id = ?', text(job, 'agent_id'));
+      const agent = get(
+        ctx.db,
+        'SELECT webhook_url_enc, webhook_secret_enc, webhook_auth_mode FROM agents WHERE id = ?',
+        text(job, 'agent_id'),
+      );
       if (!agent) return { ok: false, reason: 'not_configured' };
       const urlBlob = agent.webhook_url_enc;
       const secretBlob = agent.webhook_secret_enc;
@@ -431,6 +442,7 @@ function resolveTarget(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): { ok
         url: decryptString(ctx.masterKey, Buffer.from(urlBlob)),
         secret: decryptString(ctx.masterKey, Buffer.from(secretBlob)),
         subscriptionId: null,
+        authMode: maybeText(agent, 'webhook_auth_mode') === 'bearer' ? 'bearer' : 'signature',
       };
     }
     const sub = get(ctx.db, 'SELECT * FROM mcp_subscriptions WHERE id = ?', text(job, 'subscription_id'));
@@ -440,10 +452,25 @@ function resolveTarget(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): { ok
       url: decryptString(ctx.masterKey, blobOf(sub, 'url_enc')),
       secret: decryptString(ctx.masterKey, blobOf(sub, 'secret_enc')),
       subscriptionId: text(sub, 'id'),
+      authMode: 'signature',
     };
   } catch {
     return { ok: false, reason: 'decrypt_failed' };
   }
+}
+
+function deliveryHeaders(target: DeliveryTarget, webhookId: string, body: string): Record<string, string> {
+  if (target.authMode === 'bearer') {
+    return {
+      'content-type': 'application/json',
+      'user-agent': 'Relay/1.0',
+      authorization: `Bearer ${target.secret}`,
+      'x-relay-delivery-id': webhookId,
+    };
+  }
+  const headers = signHeaders(target.secret, webhookId, body);
+  if (target.subscriptionId) headers['x-mcp-subscription-id'] = target.subscriptionId;
+  return headers;
 }
 
 function blobOf(row: NonNullable<ReturnType<typeof get>>, key: string): Buffer {
