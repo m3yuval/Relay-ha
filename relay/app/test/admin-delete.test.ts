@@ -71,4 +71,28 @@ describe('admin user deletion', () => {
       await test.close();
     }
   });
+
+  it('enables a disabled user without changing the stored username', async () => {
+    const test = await createTestApp();
+    try {
+      const admin = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const bobAuth = new SoftwareAuthenticator();
+      await registerAccount(test.app, { handle: 'bob', email: 'bob@example.com', display_name: 'Bob' }, bobAuth);
+      const users = json<{ users: { id: string; handle: string }[] }>(await api(test.app, { url: '/api/admin/users', cookie: admin.cookie }));
+      const bobId = users.users.find((user) => user.handle === 'bob')?.id ?? '';
+      await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/approve`, cookie: admin.cookie, body: {} });
+      const disabled = await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/disable`, cookie: admin.cookie, body: {} });
+      expect(disabled.statusCode).toBe(200);
+      const blocked = await api(test.app, { method: 'POST', url: '/api/auth/login/options', body: { account: 'bob' } });
+      expect(blocked.statusCode).toBe(403);
+      const enabled = await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/enable`, cookie: admin.cookie, body: {} });
+      expect(enabled.statusCode).toBe(200);
+      const again = await loginAccount(test.app, 'bob', bobAuth);
+      expect(again.response.statusCode).toBe(200);
+      const me = json<{ user: { handle: string; status: string } }>(await api(test.app, { url: '/api/me', cookie: again.cookie }));
+      expect(me.user).toMatchObject({ handle: 'bob', status: 'active' });
+    } finally {
+      await test.close();
+    }
+  });
 });

@@ -47,8 +47,8 @@ export async function registrationOptions(
   const handle = normalizeHandle(input.handle);
   const email = normalizeEmail(input.email);
   const displayName = normalizeDisplayName(input.displayName);
-  if (!handle || !email || !displayName) throw new AppError(400, 'invalid_account', 'Handle, email, or display name is invalid.');
-  if (get(ctx.db, 'SELECT id FROM users WHERE handle = ?', handle)) throw new AppError(409, 'handle_taken', 'That handle is already registered.');
+  if (!handle || !email || !displayName) throw new AppError(400, 'invalid_account', 'Username, email, or display name is invalid.');
+  if (get(ctx.db, 'SELECT id FROM users WHERE handle = ?', handle)) throw new AppError(409, 'handle_taken', 'That username is already registered.');
   if (get(ctx.db, 'SELECT id FROM users WHERE email = ?', email)) throw new AppError(409, 'email_taken', 'That email is already registered.');
   const { origin, rpId } = resolveWebAuthn(req, ctx.config);
   const userId = newId('usr');
@@ -156,7 +156,7 @@ export async function registrationVerify(
   });
   } catch (error) {
     if (String(error).includes('UNIQUE')) {
-      throw new AppError(409, 'handle_taken', 'That handle or email is already registered.');
+      throw new AppError(409, 'handle_taken', 'That username or email is already registered.');
     }
     throw error;
   }
@@ -190,7 +190,7 @@ export async function loginOptions(
     throw new AppError(429, 'rate_limited', 'Too many sign-in attempts.');
   }
   const user = findUserByAccount(ctx, account);
-  if (!user) throw new AppError(404, 'unknown_account', 'No account matches that handle or email.');
+  if (!user) throw new AppError(404, 'unknown_account', 'No account matches that username or email.');
   if (user.status === 'disabled' || user.status === 'rejected') {
     throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
   }

@@ -79,6 +79,14 @@ describe('agent kind and profile', () => {
         expect(screen.body).toContain(`<summary>${summary}</summary>`);
         expect(screen.body).toContain('<details class="card">');
         expect(screen.body).not.toMatch(/<details[^>]*\bopen\b/);
+        expect(screen.body).not.toContain('>Handle<');
+        expect(screen.body).not.toContain('Handle or email');
+        if (path === '/register') {
+          expect(screen.body).toContain('>Username<input');
+          expect(screen.body).toContain('name="handle"');
+          expect(screen.body).toContain('placeholder="alice"');
+        }
+        if (path === '/login') expect(screen.body).toContain('>Username or email<input');
       }
     } finally {
       await test.close();

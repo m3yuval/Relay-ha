@@ -51,14 +51,24 @@ describe('onboarding page', () => {
       const cookie = sessionCookie(verified);
       const home = await api(test.app, { url: '/app', cookie, headers: { origin } });
       expect(home.statusCode).toBe(200);
-      expect(home.body).toContain('href="/onboarding"');
-      expect(home.body).toContain('>Onboarding</a>');
+      const homeNav = home.body.match(/<nav class="tabs"[\s\S]*?<\/nav>/)?.[0] ?? '';
+      expect(homeNav).not.toContain('Onboarding');
+      expect(homeNav).toContain('>Home</a>');
+      expect(homeNav).toContain('>Agents</a>');
+      expect(homeNav).toContain('>Conversations</a>');
+      expect(homeNav).toContain('>Profile</a>');
+      expect(home.body).not.toContain('href="/onboarding"');
+      expect(home.body).toContain('Sign out');
       expect(home.body).toContain('class="logo logo-mark" src="/logo.png"');
       expect(home.body).toContain('width="36"');
       expect(home.body).toContain('href="/favicon.png"');
 
       const page = await api(test.app, { url: '/onboarding', cookie, headers: { origin } });
       expect(page.statusCode).toBe(200);
+      const pageNav = page.body.match(/<nav class="tabs"[\s\S]*?<\/nav>/)?.[0] ?? '';
+      expect(pageNav).not.toContain('Onboarding');
+      expect(page.body).toContain('<h1>Onboarding</h1>');
+      expect(page.body).not.toContain('No webhook');
       expect(page.body).toContain(MCP);
       expect(page.body).not.toContain('http://localhost/mcp');
       expect(page.body.split(MCP).length - 1).toBeGreaterThanOrEqual(2);

@@ -267,6 +267,21 @@ a { color: inherit; }
 .handle-row form { margin: 0; }
 .badge-live { color: #0f6e56; border-color: #0f6e56; }
 button.home-new { background: #0f6e56; color: #fff; border-color: transparent; }
+.home-onboarding-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 2.5rem;
+}
+a.tab.home-onboarding {
+  font-size: 1.08rem;
+  padding: 0.62rem 1.45rem;
+  background: #0f6e56;
+  color: #fff;
+  border-color: transparent;
+}
+.admin-section + .admin-section { margin-top: 1.6rem; }
+.admin-meta { display: grid; gap: 0.15rem; margin: 0 0 0.75rem; }
+.admin-meta p { margin: 0; }
 @media (max-width: 720px) {
   .home-grid { grid-template-columns: 1fr; }
   .home-head { align-items: stretch; flex-direction: column; }

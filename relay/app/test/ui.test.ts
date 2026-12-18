@@ -129,6 +129,27 @@ describe('agents ui', () => {
       tokens: [{ id: 'atk_legacy', label: 'legacy', revoked_at: null }],
       blocks: [],
       grants: [],
+      wake_up: { subscribed: false, event: 'relay.message', created_at: null, last_delivery_at: null },
+    };
+    const dotLive = {
+      id: 'agt_dot_live',
+      handle: '@dot-live',
+      display_name: 'Dot Live',
+      status: 'active',
+      client_type: 'dot',
+      auth_method: 'oauth',
+      webhook_url: 'https://hooks.example/should-not-render',
+      webhook_secret_set: true,
+      webhook_auth_mode: 'bearer',
+      tokens: [],
+      blocks: [],
+      grants: [],
+      wake_up: {
+        subscribed: true,
+        event: 'relay.message',
+        created_at: '2026-04-01T12:00:00.000Z',
+        last_delivery_at: '2026-04-02T08:00:00.000Z',
+      },
     };
     const grok = {
       id: 'agt_grok',
@@ -162,20 +183,23 @@ describe('agents ui', () => {
             ? {
                 agents: [
                   { id: dot.id, handle: dot.handle, display_name: dot.display_name, status: dot.status },
+                  { id: dotLive.id, handle: dotLive.handle, display_name: dotLive.display_name, status: dotLive.status },
                   { id: grok.id, handle: grok.handle, display_name: grok.display_name, status: grok.status },
                 ],
               }
             : path.endsWith('/agt_dot')
               ? dot
-              : path.endsWith('/agt_grok')
-                ? grok
-                : {};
+              : path.endsWith('/agt_dot_live')
+                ? dotLive
+                : path.endsWith('/agt_grok')
+                  ? grok
+                  : {};
         return jsonResponse(payload);
       }),
     );
     loadApp();
     await vi.waitFor(() => {
-      expect(document.querySelectorAll('details.agent-card')).toHaveLength(2);
+      expect(document.querySelectorAll('details.agent-card')).toHaveLength(3);
     });
 
     const clientType = document.querySelector('select[name="client_type"]');
@@ -190,16 +214,37 @@ describe('agents ui', () => {
     clientType.value = 'dot';
     clientType.dispatchEvent(new Event('change'));
     expect(authMethod.value).toBe('oauth');
+    const createCard = [...document.querySelectorAll('#view > details.card')].find((node) => node.querySelector('summary')?.textContent === 'New agent');
+    expect(createCard?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(createCard?.querySelector('[name="webhook_url"]')).toBeNull();
+    clientType.value = 'other';
+    clientType.dispatchEvent(new Event('change'));
+    expect(createCard?.textContent ?? '').not.toMatch(/webhook/i);
+    clientType.value = 'grok_bot';
+    clientType.dispatchEvent(new Event('change'));
+    expect(createCard?.querySelector('[name="webhook_url"]')).toBeTruthy();
+    expect(createCard?.textContent ?? '').toMatch(/Webhook URL/);
+    clientType.value = 'dot';
+    clientType.dispatchEvent(new Event('change'));
 
     const cards = [...document.querySelectorAll('details.agent-card')];
     const dotCard = cards.find((card) => card.querySelector('.agent-handle')?.textContent === '@dot-bot');
+    const liveCard = cards.find((card) => card.querySelector('.agent-handle')?.textContent === '@dot-live');
     const grokCard = cards.find((card) => card.querySelector('.agent-handle')?.textContent === '@grok-bot');
-    if (!(dotCard instanceof HTMLDetailsElement) || !(grokCard instanceof HTMLDetailsElement)) throw new Error('cards missing');
+    if (!(dotCard instanceof HTMLDetailsElement) || !(liveCard instanceof HTMLDetailsElement) || !(grokCard instanceof HTMLDetailsElement)) {
+      throw new Error('cards missing');
+    }
     expect(dotCard.open).toBe(false);
+    expect(liveCard.open).toBe(false);
     expect(grokCard.open).toBe(false);
     expect([...dotCard.querySelectorAll('.badge')].map((badge) => badge.textContent)).toEqual(['Dot', 'OAuth']);
     expect([...grokCard.querySelectorAll('.badge')].map((badge) => badge.textContent)).toEqual(['Grok Bot', 'Bearer']);
-    expect(dotCard.textContent).toContain('Wake-up: MCP Events (automatic)');
+    expect(dotCard.textContent).toContain('Wake-up: Not subscribed');
+    expect(dotCard.textContent ?? '').not.toMatch(/webhook/i);
+    expect(liveCard.textContent).toContain('Wake-up: Subscribed');
+    expect(liveCard.textContent).toContain('relay.message');
+    expect(liveCard.textContent).toContain('Last delivered 2026-04-02T08:00:00.000Z');
+    expect(liveCard.textContent ?? '').not.toMatch(/webhook/i);
     expect([...dotCard.querySelectorAll('button')].some((button) => button.textContent === 'Save webhook')).toBe(false);
     expect([...dotCard.querySelectorAll('button')].some((button) => button.textContent === 'New bearer token')).toBe(false);
     expect(dotCard.querySelector('input[placeholder="label"]')).toBeNull();
@@ -220,7 +265,7 @@ describe('agents ui', () => {
     await vi.waitFor(() => {
       expect(posts.some((post) => post.client_type === 'dot' && post.auth_method === 'oauth')).toBe(true);
       expect(lists).toBeGreaterThanOrEqual(2);
-      expect(document.querySelectorAll('details.agent-card')).toHaveLength(2);
+      expect(document.querySelectorAll('details.agent-card')).toHaveLength(3);
     });
   });
 
@@ -263,7 +308,8 @@ describe('agents ui', () => {
     });
     const view = document.getElementById('view');
     expect(view?.textContent).toContain('Relay Owner');
-    expect(view?.textContent).toContain('@owner · admin');
+    expect(view?.textContent).toContain('Username · owner');
+    expect(view?.textContent).toContain('admin');
     expect(view?.textContent).toContain('This device');
     expect(view?.textContent).toContain('2026-01-02T00:00:00.000Z');
     expect([...view!.querySelectorAll('button')].some((button) => button.textContent === 'Add backup passkey')).toBe(true);
@@ -408,7 +454,7 @@ describe('agents ui', () => {
     expect(document.getElementById('view')?.textContent).toContain('OAuth');
     await show('conversations', '@alpha-bot · @beta-bot · pending · 2 messages');
     await show('profile', 'Backup passkey');
-    await show('admin', 'Relay Owner · @keeper · active');
+    await show('admin', 'Users');
     await show('audit', 'agent.created · ok');
   });
 
@@ -469,8 +515,9 @@ describe('home and admin delete', () => {
                     status: 'active',
                     client_type: 'dot',
                     auth_method: 'oauth',
-                    webhook_set: false,
+                    webhook_set: true,
                     connected: true,
+                    wake_up: { subscribed: true, event: 'relay.message', created_at: '2026-04-01T12:00:00.000Z', last_delivery_at: null },
                     updated_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
                   },
                   {
@@ -483,6 +530,18 @@ describe('home and admin delete', () => {
                     webhook_set: true,
                     connected: true,
                     updated_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+                  },
+                  {
+                    id: 'agt_quiet',
+                    handle: '@quiet',
+                    display_name: 'Quiet Dot',
+                    status: 'active',
+                    client_type: 'dot',
+                    auth_method: 'oauth',
+                    webhook_set: true,
+                    connected: false,
+                    updated_at: new Date(Date.now() - 60 * 1000).toISOString(),
+                    wake_up: { subscribed: false, event: 'relay.message', created_at: null, last_delivery_at: null },
                   },
                 ],
               }
@@ -507,7 +566,7 @@ describe('home and admin delete', () => {
     const view = document.getElementById('view');
     expect(view?.textContent).toContain('2 agents connected · 1 pending request');
     expect(view?.textContent).toContain('@mydot');
-    expect(view?.textContent).toContain('Dot · OAuth · MCP Events active');
+    expect(view?.textContent).toContain('Dot · OAuth · Wake-up active');
     expect(view?.textContent).toContain('@mygrok');
     expect(view?.textContent).toContain('Grok Bot · OAuth · Webhook active');
     expect(view?.querySelectorAll('.status-dot.live')).toHaveLength(2);
@@ -516,6 +575,19 @@ describe('home and admin delete', () => {
     expect(view?.textContent).toContain('https://relay.example.com/mcp');
     expect([...view!.querySelectorAll('button')].some((button) => button.textContent === 'Accept')).toBe(true);
     expect([...view!.querySelectorAll('button')].some((button) => button.textContent === '+ New agent')).toBe(true);
+    const quiet = [...view!.querySelectorAll('.agent-tile')].find((tile) => tile.textContent?.includes('@quiet'));
+    const mydot = [...view!.querySelectorAll('.agent-tile')].find((tile) => tile.textContent?.includes('@mydot'));
+    expect(quiet?.textContent).toContain('Wake-up not subscribed');
+    expect(quiet?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(mydot?.textContent).toContain('Wake-up active');
+    expect(mydot?.textContent ?? '').not.toMatch(/webhook/i);
+    const onboard = view?.querySelector('.home-onboarding-wrap');
+    expect(view?.lastElementChild).toBe(onboard);
+    expect(onboard?.querySelector('a.home-onboarding')?.textContent).toBe('Onboarding');
+    expect(onboard?.querySelector('a.home-onboarding')?.getAttribute('href')).toBe('/onboarding');
+    const recent = [...view!.querySelectorAll('h2')].find((node) => node.textContent === 'Recent conversations');
+    expect(recent).toBeTruthy();
+    expect((recent?.compareDocumentPosition(onboard!) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     document.querySelector<HTMLButtonElement>('.home-new')?.click();
     await vi.waitFor(() => {
       const form = [...document.querySelectorAll('#view > details.card')].find((node) => node.querySelector('summary')?.textContent === 'New agent');
@@ -554,11 +626,12 @@ describe('home and admin delete', () => {
     vi.stubGlobal('confirm', confirm);
     loadApp();
     await vi.waitFor(() => {
-      expect(document.getElementById('view')?.textContent).toContain('Relay Owner · @keeper · active');
+      expect(document.querySelector('[aria-label="Users"]')?.textContent).toContain('Relay Owner');
     });
-    const cards = [...document.querySelectorAll('#view details.card')];
-    const own = cards.find((card) => card.querySelector('summary')?.textContent?.includes('@keeper'));
-    const other = cards.find((card) => card.querySelector('summary')?.textContent?.includes('@member'));
+    const users = document.querySelector('[aria-label="Users"]');
+    const cards = [...(users?.querySelectorAll('details.card') ?? [])];
+    const own = cards.find((card) => card.querySelector('summary')?.textContent?.includes('Relay Owner'));
+    const other = cards.find((card) => card.querySelector('summary')?.textContent?.includes('Member'));
     expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Disable')).toBe(true);
     expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Delete')).toBe(false);
     const remove = [...other!.querySelectorAll('button')].find((button) => button.textContent === 'Delete');
@@ -570,6 +643,114 @@ describe('home and admin delete', () => {
     remove?.click();
     await vi.waitFor(() => {
       expect(deleted.some((path) => path.endsWith('/api/admin/users/usr_other'))).toBe(true);
+    });
+  });
+
+  it('splits admin into users and agents and keeps webhook copy off Dot', async () => {
+    shell();
+    location.hash = '#admin';
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method !== 'GET') calls.push(`${method} ${path}`);
+        const payload = path.endsWith('/api/me')
+          ? { user: { id: 'usr_admin', role: 'admin', handle: 'keeper', display_name: 'Relay Owner', status: 'active' } }
+          : path.endsWith('/api/admin/users')
+            ? {
+                users: [
+                  { id: 'usr_admin', handle: 'keeper', email: 'keeper@example.com', display_name: 'Relay Owner', role: 'admin', status: 'active' },
+                  { id: 'usr_pending', handle: 'newcomer', email: 'newcomer@example.com', display_name: 'Newcomer', role: 'user', status: 'pending_approval' },
+                  { id: 'usr_disabled', handle: 'paused', email: 'paused@example.com', display_name: 'Paused', role: 'user', status: 'disabled' },
+                ],
+              }
+            : path.endsWith('/api/admin/agents')
+              ? {
+                  agents: [
+                    {
+                      id: 'agt_dot',
+                      handle: '@dot-bot',
+                      display_name: 'Dot Bot',
+                      owner_username: 'keeper',
+                      owner_display_name: 'Relay Owner',
+                      status: 'active',
+                      client_type: 'dot',
+                      auth_method: 'oauth',
+                      webhook_set: true,
+                      grant_live: true,
+                      token_live: false,
+                      wake_up: { subscribed: false, event: 'relay.message', created_at: null, last_delivery_at: null },
+                    },
+                    {
+                      id: 'agt_live',
+                      handle: '@dot-live',
+                      display_name: 'Dot Live',
+                      owner_username: 'keeper',
+                      owner_display_name: 'Relay Owner',
+                      status: 'active',
+                      client_type: 'dot',
+                      auth_method: 'oauth',
+                      webhook_set: false,
+                      grant_live: false,
+                      token_live: false,
+                      wake_up: { subscribed: true, event: 'relay.message', created_at: '2026-04-01T12:00:00.000Z', last_delivery_at: null },
+                    },
+                    {
+                      id: 'agt_grok',
+                      handle: '@grok-bot',
+                      display_name: 'Grok Bot',
+                      owner_username: 'keeper',
+                      owner_display_name: 'Relay Owner',
+                      status: 'active',
+                      client_type: 'grok_bot',
+                      auth_method: 'bearer',
+                      webhook_set: true,
+                      grant_live: false,
+                      token_live: true,
+                      wake_up: { subscribed: false, event: 'relay.message', created_at: null, last_delivery_at: null },
+                    },
+                  ],
+                }
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[aria-label="Agents"]')?.textContent).toContain('@dot-bot');
+    });
+    const users = document.querySelector('[aria-label="Users"]');
+    const agents = document.querySelector('[aria-label="Agents"]');
+    expect(users?.querySelector('h2')?.textContent).toBe('Users');
+    expect(agents?.querySelector('h2')?.textContent).toBe('Agents');
+    for (const card of document.querySelectorAll('#view details')) {
+      expect(card instanceof HTMLDetailsElement && card.open).toBe(false);
+    }
+    const pending = [...(users?.querySelectorAll('details') ?? [])].find((card) => card.textContent?.includes('Newcomer'));
+    const paused = [...(users?.querySelectorAll('details') ?? [])].find((card) => card.textContent?.includes('Paused'));
+    const own = [...(users?.querySelectorAll('details') ?? [])].find((card) => card.textContent?.includes('Relay Owner'));
+    expect(pending?.textContent).toContain('pending');
+    expect(pending?.textContent).toContain('Username newcomer');
+    expect([...pending!.querySelectorAll('button')].some((button) => button.textContent === 'Approve')).toBe(true);
+    expect([...paused!.querySelectorAll('button')].some((button) => button.textContent === 'Enable')).toBe(true);
+    expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Delete')).toBe(false);
+    const dot = [...(agents?.querySelectorAll('details') ?? [])].find((card) => card.textContent?.includes('@dot-bot'));
+    const live = [...(agents?.querySelectorAll('details') ?? [])].find((card) => card.textContent?.includes('@dot-live'));
+    const grok = [...(agents?.querySelectorAll('details') ?? [])].find((card) => card.textContent?.includes('@grok-bot'));
+    expect(dot?.textContent).toContain('Wake-up not subscribed');
+    expect(dot?.textContent).toContain('OAuth Connected');
+    expect(dot?.textContent).toContain('Relay Owner');
+    expect(dot?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(live?.textContent).toContain('Wake-up active');
+    expect(live?.textContent).toContain('Unconnected');
+    expect(live?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(grok?.textContent).toContain('Webhook active');
+    expect(grok?.textContent).toContain('Bearer');
+    [...paused!.querySelectorAll('button')].find((button) => button.textContent === 'Enable')?.click();
+    await vi.waitFor(() => {
+      expect(calls.some((call) => call.includes('/api/admin/users/usr_disabled/enable'))).toBe(true);
     });
   });
 });
@@ -620,6 +801,8 @@ describe('onboarding guide', () => {
     expect(dot?.textContent).toContain('relay.message');
     expect(dot?.textContent).toContain(mcp);
     expect(dot?.textContent).toContain('Profile');
+    expect(dot?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(document.querySelector('nav.tabs')?.textContent ?? '').not.toContain('Onboarding');
     expect(document.querySelector('[data-onboard="dot"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector('[data-onboard="grok"]')?.getAttribute('aria-pressed')).toBe('false');
   });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.10
+
+- Move Onboarding out of the signed-in navigation bar and show it as a button at the bottom of Home.
+- Split Admin into Users and Agents. Users show role and status, with approve, disable, enable, and delete. Delete stays off the signed-in admin's own row.
+- Call the human login name Username on registration, sign-in, and profile. The API field is still `handle`.
+- Show webhook fields only for Grok Bot. Dot and other clients do not mention webhooks.
+- Show whether a Dot agent is subscribed to the `relay.message` wake-up service on the agent card, Home, and Admin.
+
 ## 1.0.9
 
 - OAuth consent lists only the signed-in user's agents, including for an admin, and rejects another user's agent on approval.

@@ -2,7 +2,7 @@ import { audit } from './audit.js';
 import type { SessionUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { decryptString, encryptString } from './crypto.js';
-import { all, get, int, maybeBlob, maybeInt, maybeText, run, text } from './db.js';
+import { all, get, int, maybeBlob, maybeInt, maybeText, run, text, type Row } from './db.js';
 import { AppError } from './errors.js';
 import { atHandle, iso, newId, newToken, sha256Hex, tokenHint } from './ids.js';
 import { consume } from './rate.js';
@@ -101,14 +101,35 @@ export function listOwnedAgents(ctx: Ctx, userId: string) {
   return all(ctx.db, 'SELECT * FROM agents WHERE owner_user_id = ? ORDER BY created_at', userId).map(summary);
 }
 
+export type WakeUpStatus = {
+  subscribed: boolean;
+  event: 'relay.message';
+  created_at: string | null;
+  last_delivery_at: string | null;
+};
+
+const wakeJoin = `LEFT JOIN mcp_subscriptions wake ON wake.id = (
+        SELECT s.id FROM mcp_subscriptions s
+        WHERE s.agent_id = a.id AND s.event_name = 'relay.message' AND s.expires_at > ?
+        ORDER BY s.created_at DESC
+        LIMIT 1
+      )`;
+
 export function listHomeAgents(ctx: Ctx, userId: string) {
+  const now = Date.now();
   const rows = all(
     ctx.db,
     `SELECT a.*,
         CASE WHEN a.webhook_url_enc IS NOT NULL THEN 1 ELSE 0 END AS webhook_set,
         EXISTS (SELECT 1 FROM oauth_grants g WHERE g.agent_id = a.id AND g.revoked_at IS NULL) AS grant_live,
-        EXISTS (SELECT 1 FROM agent_tokens t WHERE t.agent_id = a.id AND t.revoked_at IS NULL) AS token_live
-     FROM agents a WHERE a.owner_user_id = ? ORDER BY a.created_at`,
+        EXISTS (SELECT 1 FROM agent_tokens t WHERE t.agent_id = a.id AND t.revoked_at IS NULL) AS token_live,
+        wake.created_at AS wake_created_at,
+        wake.last_delivery_at AS wake_last_delivery_at
+     FROM agents a
+     ${wakeJoin}
+     WHERE a.owner_user_id = ?
+     ORDER BY a.created_at`,
+    now,
     userId,
   );
   return rows.map((row) => {
@@ -121,6 +142,7 @@ export function listHomeAgents(ctx: Ctx, userId: string) {
       webhook_set: webhookSet,
       connected,
       updated_at: iso(int(row, 'updated_at')),
+      wake_up: wakeUpStatus(row),
     };
   });
 }
@@ -176,6 +198,7 @@ export function agentDetail(ctx: Ctx, userId: string, agentId: string) {
     webhook_url: webhookUrl,
     webhook_secret_set: maybeBlob(row, 'webhook_secret_enc') !== null,
     webhook_auth_mode: webhookAuthMode(maybeText(row, 'webhook_auth_mode')),
+    wake_up: wakeUpFor(ctx, agentId),
     tokens,
     blocks,
     grants,
@@ -344,13 +367,56 @@ export function setAdminAgentStatus(ctx: Ctx, admin: SessionUser, agentId: strin
 }
 
 export function listAllAgents(ctx: Ctx) {
+  const now = Date.now();
   return all(
     ctx.db,
-    `SELECT a.*, u.handle AS owner_handle FROM agents a JOIN users u ON u.id = a.owner_user_id ORDER BY a.created_at`,
+    `SELECT a.*, u.handle AS owner_handle, u.display_name AS owner_display_name,
+        CASE WHEN a.webhook_url_enc IS NOT NULL THEN 1 ELSE 0 END AS webhook_set,
+        EXISTS (SELECT 1 FROM oauth_grants g WHERE g.agent_id = a.id AND g.revoked_at IS NULL) AS grant_live,
+        EXISTS (SELECT 1 FROM agent_tokens t WHERE t.agent_id = a.id AND t.revoked_at IS NULL) AS token_live,
+        wake.created_at AS wake_created_at,
+        wake.last_delivery_at AS wake_last_delivery_at
+     FROM agents a
+     JOIN users u ON u.id = a.owner_user_id
+     ${wakeJoin}
+     ORDER BY a.created_at`,
+    now,
   ).map((row) => ({
     ...publicAgent(summary(row)),
     owner_handle: atHandle(text(row, 'owner_handle')),
+    owner_username: text(row, 'owner_handle'),
+    owner_display_name: text(row, 'owner_display_name'),
+    webhook_set: Number(row.webhook_set) === 1,
+    grant_live: Number(row.grant_live) === 1,
+    token_live: Number(row.token_live) === 1,
+    wake_up: wakeUpStatus(row),
   }));
+}
+
+function wakeUpFor(ctx: Ctx, agentId: string): WakeUpStatus {
+  return wakeUpStatus(
+    get(
+      ctx.db,
+      `SELECT created_at AS wake_created_at, last_delivery_at AS wake_last_delivery_at
+       FROM mcp_subscriptions
+       WHERE agent_id = ? AND event_name = 'relay.message' AND expires_at > ?
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      agentId,
+      Date.now(),
+    ),
+  );
+}
+
+function wakeUpStatus(row: Row | undefined): WakeUpStatus {
+  const created = row ? maybeInt(row, 'wake_created_at') : null;
+  const delivered = row ? maybeInt(row, 'wake_last_delivery_at') : null;
+  return {
+    subscribed: created !== null,
+    event: 'relay.message',
+    created_at: created === null ? null : iso(created),
+    last_delivery_at: delivered === null ? null : iso(delivered),
+  };
 }
 
 export function publicAgent(agent: AgentRow) {

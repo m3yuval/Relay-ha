@@ -179,6 +179,10 @@ export function registerHuman(ctx: Ctx): void {
       setUserStatus(ctx, requireAdmin(ctx, req), param(req, 'id'), 'disabled', 'user.disabled');
       return { ok: true };
     });
+    app.post('/api/admin/users/:id/enable', async (req) => {
+      setUserStatus(ctx, requireAdmin(ctx, req), param(req, 'id'), 'active', 'user.enabled');
+      return { ok: true };
+    });
     app.delete('/api/admin/users/:id', async (req) => {
       deleteUser(ctx, requireAdmin(ctx, req), param(req, 'id'));
       return { ok: true };
