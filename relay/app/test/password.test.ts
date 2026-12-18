@@ -65,9 +65,12 @@ describe('password sign-in', () => {
       expect(signedIn.response.statusCode).toBe(200);
       expect(signedIn.cookie).toBeTruthy();
 
-      const users = json<{ users: { id: string; handle: string }[] }>(await api(test.app, { url: '/api/admin/users', cookie: alice.cookie }));
+      const users = json<{ users: { id: string; handle: string; hasPassword: boolean }[] }>(
+        await api(test.app, { url: '/api/admin/users', cookie: alice.cookie }),
+      );
       const bobId = users.users.find((user) => user.handle === 'bob')?.id ?? '';
-      expect(JSON.stringify(users)).not.toMatch(/password/);
+      expect(users.users.every((user) => user.hasPassword === true)).toBe(true);
+      expect(JSON.stringify(users)).not.toMatch(/password_hash|scrypt\$/);
       await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/approve`, cookie: alice.cookie, body: {} });
       const bobIn = await loginPassword(test.app, 'bob@example.com', PASSWORD);
       expect(bobIn.response.statusCode).toBe(200);

@@ -3,6 +3,7 @@ import {
   addPasskeyOptions,
   addPasskeyVerify,
   listPasskeys,
+  adminCreatePassword,
   changePassword,
   loginOptions,
   loginVerify,
@@ -221,6 +222,15 @@ export function registerHuman(ctx: Ctx): void {
       setUserRole(ctx, requireAdmin(ctx, req), param(req, 'id'), 'user');
       return { ok: true };
     });
+    app.post('/api/admin/users/:id/password', async (req) => {
+      const admin = requireAdmin(ctx, req);
+      const body = bodyOf(req);
+      await adminCreatePassword(ctx, req, admin, param(req, 'id'), {
+        password: strField(body, 'password') ?? '',
+        confirmPassword: strField(body, 'confirm_password') ?? '',
+      });
+      return { ok: true };
+    });
     app.delete('/api/admin/users/:id', async (req) => {
       deleteUser(ctx, requireAdmin(ctx, req), param(req, 'id'));
       return { ok: true };
@@ -268,13 +278,17 @@ function assertBrowserOrigin(ctx: Ctx, req: FastifyRequest): void {
 }
 
 function listUsers(ctx: Ctx) {
-  return all(ctx.db, 'SELECT id, handle, email, display_name, role, status, created_at FROM users ORDER BY created_at').map((row) => ({
+  return all(
+    ctx.db,
+    'SELECT id, handle, email, display_name, role, status, password_hash, created_at FROM users ORDER BY created_at',
+  ).map((row) => ({
     id: text(row, 'id'),
     handle: text(row, 'handle'),
     email: text(row, 'email'),
     display_name: text(row, 'display_name'),
     role: text(row, 'role'),
     status: text(row, 'status'),
+    hasPassword: Boolean(row.password_hash),
     created_at: iso(int(row, 'created_at')),
   }));
 }

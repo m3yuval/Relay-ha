@@ -439,6 +439,52 @@ export async function changePassword(
   });
 }
 
+export async function adminCreatePassword(
+  ctx: Ctx,
+  req: FastifyRequest,
+  admin: SessionUser,
+  userId: string,
+  input: { password: string; confirmPassword: string },
+): Promise<void> {
+  if (admin.role !== 'admin' || admin.status !== 'active') {
+    throw new AppError(403, 'forbidden', 'An admin has to do that.');
+  }
+  if (!consume(ctx, `password:${clientKey(req.ip)}`, ctx.config.limits.loginPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many password attempts.');
+  }
+  if (input.password !== input.confirmPassword) {
+    throw new AppError(400, 'password_mismatch', 'New password and confirmation do not match.');
+  }
+  assertNewPassword(input.password);
+  const row = get(ctx.db, 'SELECT id, password_hash FROM users WHERE id = ?', userId);
+  if (!row) throw new AppError(404, 'not_found', 'User not found.');
+  if (row.password_hash !== null && row.password_hash !== undefined) {
+    throw new AppError(409, 'password_exists', 'This account already has a password.');
+  }
+  const passwordHash = await hashPassword(input.password);
+  const updated = transaction(ctx.db, () => {
+    const changed = run(
+      ctx.db,
+      `UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ?
+       WHERE id = ? AND password_hash IS NULL`,
+      passwordHash,
+      Date.now(),
+      userId,
+    );
+    if (changed !== 1) return 0;
+    audit(ctx.db, {
+      actorType: 'user',
+      actorId: admin.id,
+      targetType: 'user',
+      targetId: userId,
+      eventType: 'password.created',
+      status: 'ok',
+    });
+    return changed;
+  });
+  if (updated !== 1) throw new AppError(409, 'password_exists', 'This account already has a password.');
+}
+
 export async function addPasskeyOptions(ctx: Ctx, req: FastifyRequest, user: SessionUser) {
   const { origin, rpId } = resolveWebAuthn(req, ctx.config);
   const existing = all(ctx.db, 'SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ?', user.id);
@@ -574,6 +620,7 @@ export function publicUser(user: SessionUser) {
     role: user.role,
     status: user.status,
     has_password: user.hasPassword,
+    hasPassword: user.hasPassword,
     must_change_password: user.mustChangePassword,
   };
 }

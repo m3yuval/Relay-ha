@@ -14,13 +14,14 @@ describe('admin role changes', () => {
       );
       const bobAuth = new SoftwareAuthenticator();
       await registerAccount(test.app, { handle: 'bob', email: 'bob@example.com', display_name: 'Bob' }, bobAuth);
-      const listed = json<{ users: { id: string; handle: string; role: string }[] }>(
+      const listed = json<{ users: { id: string; handle: string; role: string; hasPassword: boolean }[] }>(
         await api(test.app, { url: '/api/admin/users', cookie: alice.cookie }),
       );
       const aliceId = listed.users.find((user) => user.handle === 'alice')?.id ?? '';
       const bobId = listed.users.find((user) => user.handle === 'bob')?.id ?? '';
       expect(listed.users.find((user) => user.handle === 'bob')?.role).toBe('user');
-      expect(JSON.stringify(listed)).not.toMatch(/password_hash|password/);
+      expect(listed.users.every((user) => user.hasPassword === false)).toBe(true);
+      expect(JSON.stringify(listed)).not.toMatch(/password_hash|scrypt\$/);
 
       await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/approve`, cookie: alice.cookie, body: {} });
       const bob = await loginAccount(test.app, 'bob', bobAuth);

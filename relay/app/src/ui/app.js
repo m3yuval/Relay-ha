@@ -566,12 +566,17 @@ async function renderProfile(root) {
   root.append(...nodes);
 }
 
+function accountHasPassword(user) {
+  if (typeof user?.hasPassword === 'boolean') return user.hasPassword;
+  return Boolean(user?.has_password);
+}
+
 function passwordCard(user, root) {
-  const hasPassword = Boolean(user.has_password);
+  const hasPassword = accountHasPassword(user);
   const current = el('input', { name: 'current_password', type: 'password', autocomplete: 'current-password' });
   const next = el('input', { name: 'new_password', type: 'password', autocomplete: 'new-password', required: 'required' });
   const confirm = el('input', { name: 'confirm_password', type: 'password', autocomplete: 'new-password', required: 'required' });
-  const button = el('button', { type: 'button', text: hasPassword ? 'Change password' : 'Set password' });
+  const button = el('button', { type: 'button', text: hasPassword ? 'Change password' : 'Create password' });
   const note = el('p', { class: 'status', id: 'password-status' });
   const fields = [];
   if (hasPassword) fields.push(field('Current password', current));
@@ -711,17 +716,17 @@ function userAdminCard(user, selfId, selfHandle) {
   if (!own) {
     actions.append(confirmAction('Delete', 'Permanently delete this account and its agents? This cannot be undone.', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
   }
+  const createPassword = accountHasPassword(user) ? null : createPasswordControl(user);
   const meta = [
     el('p', { text: user.display_name || username }),
     el('p', { class: 'muted', text: `Username ${username}` }),
   ];
   if (user.email) meta.push(el('p', { class: 'muted', text: user.email }));
   meta.push(el('p', { class: 'muted', text: `${role} · ${status}` }));
-  return card(user.display_name || username, [
-    el('div', { class: 'admin-meta' }, meta),
-    actions,
-    roleNote,
-  ], {
+  const body = [el('div', { class: 'admin-meta' }, meta), actions];
+  if (createPassword) body.push(createPassword);
+  body.push(roleNote);
+  return card(user.display_name || username, body, {
     className: 'agent-card',
     summaryNodes: [
       el('span', { class: 'agent-summary' }, [
@@ -734,6 +739,57 @@ function userAdminCard(user, selfId, selfHandle) {
       ]),
     ],
   });
+}
+
+function createPasswordControl(user) {
+  const wrap = el('div', { class: 'create-password' });
+  const open = el('button', { type: 'button', class: 'ghost', text: 'Create password' });
+  const form = el('form', { class: 'create-password-form', hidden: true });
+  const next = el('input', { name: 'password', type: 'password', autocomplete: 'new-password', required: 'required' });
+  const confirm = el('input', { name: 'confirm_password', type: 'password', autocomplete: 'new-password', required: 'required' });
+  const save = el('button', { type: 'submit', class: 'primary', text: 'Save' });
+  const cancel = el('button', { type: 'button', class: 'ghost', text: 'Cancel' });
+  const note = el('p', { class: 'status' });
+  form.append(field('New password', next), field('Confirm password', confirm), el('div', { class: 'row' }, [save, cancel]), note);
+  open.addEventListener('click', () => {
+    open.hidden = true;
+    form.hidden = false;
+    next.focus();
+  });
+  cancel.addEventListener('click', () => {
+    next.value = '';
+    confirm.value = '';
+    note.textContent = '';
+    form.hidden = true;
+    open.hidden = false;
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    note.textContent = '';
+    if (String(next.value).length < 8) {
+      note.textContent = 'Password must be at least 8 characters.';
+      return;
+    }
+    if (next.value !== confirm.value) {
+      note.textContent = 'New password and confirmation do not match.';
+      return;
+    }
+    save.disabled = true;
+    try {
+      await api(`/api/admin/users/${encodeURIComponent(user.id)}/password`, {
+        method: 'POST',
+        body: { password: next.value, confirm_password: confirm.value },
+      });
+      next.value = '';
+      confirm.value = '';
+      document.querySelector('[data-view="admin"]')?.click();
+    } catch (error) {
+      note.textContent = error.message;
+      save.disabled = false;
+    }
+  });
+  wrap.append(open, form);
+  return wrap;
 }
 
 function agentAdminCard(agent) {
