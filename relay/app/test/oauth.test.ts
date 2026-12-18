@@ -173,4 +173,92 @@ describe('oauth 2.1', () => {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
   });
+
+  it('accepts a same-origin consent post when the browser sends Origin null', async () => {
+    const test = await createTestApp();
+    try {
+      const consent = await beginConsent(test.app);
+      const approved = await postConsent(test.app, consent, {
+        origin: 'null',
+        'sec-fetch-site': 'same-origin',
+      });
+      expect(approved.statusCode).toBe(302);
+      const location = new URL(String(approved.headers.location));
+      expect(location.origin).toBe('http://127.0.0.1:9');
+      expect(location.pathname).toBe('/callback');
+      expect(location.searchParams.get('code')).toMatch(/^rly_ac_/);
+      expect(location.searchParams.get('state')).toBe('xyz');
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('rejects a consent post with Origin null from a cross-site fetch', async () => {
+    const test = await createTestApp();
+    try {
+      const consent = await beginConsent(test.app);
+      const denied = await postConsent(test.app, consent, {
+        origin: 'null',
+        'sec-fetch-site': 'cross-site',
+      });
+      expect(denied.statusCode).toBe(403);
+      expect(json(denied)).toMatchObject({ error: 'origin_not_allowed', message: 'Origin is not allowed.' });
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('rejects a consent post from a foreign origin', async () => {
+    const test = await createTestApp();
+    try {
+      const consent = await beginConsent(test.app);
+      const denied = await postConsent(test.app, consent, { origin: 'https://evil.example' });
+      expect(denied.statusCode).toBe(403);
+      expect(json(denied)).toMatchObject({ error: 'origin_not_allowed', message: 'Origin is not allowed.' });
+    } finally {
+      await test.close();
+    }
+  });
 });
+
+async function beginConsent(app: Parameters<typeof api>[0]) {
+  const alice = await registerAccount(app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+  await createAgentToken(app, alice.cookie!, 'alice-bot', 'Alice Bot');
+  const registered = await api(app, {
+    method: 'POST',
+    url: '/oauth/register',
+    body: {
+      client_name: 'Example Client',
+      redirect_uris: ['http://127.0.0.1:9/callback'],
+      token_endpoint_auth_method: 'none',
+    },
+  });
+  const clientId = json<{ client_id: string }>(registered).client_id;
+  const { challenge } = pkce();
+  const authorize = await api(app, {
+    url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=xyz`,
+    cookie: alice.cookie,
+    headers: { accept: 'application/json' },
+  });
+  expect(authorize.statusCode).toBe(200);
+  const consent = json<{ request_id: string; agents: { id: string }[] }>(authorize);
+  return { cookie: alice.cookie!, requestId: consent.request_id, agentId: consent.agents[0]?.id ?? '' };
+}
+
+function postConsent(
+  app: Parameters<typeof api>[0],
+  consent: { cookie: string; requestId: string; agentId: string },
+  headers: Record<string, string>,
+) {
+  return app.inject({
+    method: 'POST',
+    url: '/oauth/authorize',
+    headers: {
+      host: 'localhost',
+      'content-type': 'application/x-www-form-urlencoded',
+      ...headers,
+    },
+    cookies: { relay_session: consent.cookie },
+    payload: new URLSearchParams({ request_id: consent.requestId, agent_id: consent.agentId }).toString(),
+  });
+}

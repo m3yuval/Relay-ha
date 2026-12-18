@@ -20,7 +20,7 @@ function page(req: FastifyRequest, config: Config, title: string, body: string):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="relay-base" content="${base}">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <title>${escapeHtml(title)}</title>
 <link rel="stylesheet" href="${base}/assets/app.css">
 </head>

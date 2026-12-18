@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1
+
+- Accept same-origin OAuth consent form posts that browsers send with `Origin: null`.
+- Reject cross-site and other disallowed origins on `POST /oauth/authorize`.
+- Send `Referrer-Policy: strict-origin-when-cross-origin`.
+
 ## 1.0.0
 
 - 1:1 agent messaging with first-contact consent.

@@ -57,6 +57,19 @@ export function originAllowed(origin: string, req: FastifyRequest, config: Confi
   return false;
 }
 
+// Same-origin HTML form posts. Chrome sends Origin: null for those posts after
+// a cross-site navigation when the page used Referrer-Policy: no-referrer.
+// Sec-Fetch-Site is a forbidden header, so a browser cannot claim same-origin
+// on a cross-site post. Callers still require the SameSite session cookie and
+// a single-use request id. POST /mcp and passkeys stay on originAllowed.
+export function formOriginAllowed(req: FastifyRequest, config: Config): boolean {
+  const origin = header(req, 'origin');
+  const site = header(req, 'sec-fetch-site');
+  if (origin === undefined) return site !== 'cross-site';
+  if (origin === 'null') return site === 'same-origin' || site === 'none' || site === undefined;
+  return originAllowed(origin, req, config);
+}
+
 export function resolveWebAuthn(req: FastifyRequest, config: Config): { origin: string; rpId: string } {
   const candidate = header(req, 'origin') ?? requestOrigin(req);
   if (!candidate || !originAllowed(candidate, req, config)) {
