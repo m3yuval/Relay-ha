@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.11
+
+- Admins can make another user an admin, and remove admin from someone else. An admin cannot remove their own admin role or demote the last active admin. Role changes are written to the audit log.
+- Sign in and register with a username and password, or a username and passkey. Existing passkey sign-in is unchanged.
+- Set a password from Profile when the account only has a passkey, or change the current password. A temporary bootstrap password shows a notice on Home with a link to Profile until it is changed.
+- Optional `bootstrap_admin_password` sets a password only for existing admins who do not have one. The value stays empty in the repository and is not logged.
+
 ## 1.0.10
 
 - Move Onboarding out of the signed-in navigation bar and show it as a button at the bottom of Home.

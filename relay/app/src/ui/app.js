@@ -102,15 +102,66 @@ function card(title, bodyNodes, options = {}) {
   return details;
 }
 
-async function registerFlow(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
+function signedInPath() {
+  const params = new URLSearchParams(location.search);
+  const next = params.get('return');
+  const safe = next && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && (next === '/app' || next === '/onboarding' || next.startsWith('/oauth/'));
+  return safe ? `${base}${next}` : `${base}/app`;
+}
+
+function accountFields(form) {
   const data = new FormData(form);
+  return {
+    handle: data.get('handle'),
+    email: data.get('email'),
+    display_name: data.get('display_name'),
+    password: String(data.get('password') ?? ''),
+    confirm_password: String(data.get('confirm_password') ?? ''),
+    account: String(data.get('account') ?? '').trim(),
+  };
+}
+
+async function registerWithPassword(event) {
+  event.preventDefault();
+  const fields = accountFields(event.currentTarget);
+  if (fields.password.length < 8) {
+    status('register-status', 'Password must be at least 8 characters.');
+    return;
+  }
+  if (fields.password !== fields.confirm_password) {
+    status('register-status', 'New password and confirmation do not match.');
+    return;
+  }
+  status('register-status', 'Creating the account.');
+  try {
+    const done = await api('/api/auth/register/password', {
+      method: 'POST',
+      body: {
+        handle: fields.handle,
+        email: fields.email,
+        display_name: fields.display_name,
+        password: fields.password,
+      },
+    });
+    if (done.pending_approval) {
+      status('register-status', 'Request sent. An admin has to approve it before you can sign in.');
+      return;
+    }
+    location.href = `${base}/app`;
+  } catch (error) {
+    status('register-status', error.message);
+  }
+}
+
+async function registerWithPasskey() {
+  const form = document.getElementById('register-form');
+  if (!form) return;
+  const fields = accountFields(form);
   status('register-status', 'Waiting for the passkey prompt.');
   try {
     const start = await api('/api/auth/register/options', {
       method: 'POST',
-      body: { handle: data.get('handle'), email: data.get('email'), display_name: data.get('display_name') },
+      body: { handle: fields.handle, email: fields.email, display_name: fields.display_name },
     });
     const credential = await navigator.credentials.create({ publicKey: publicKeyCreate(start.publicKey) });
     const done = await api('/api/auth/register/verify', {
@@ -127,21 +178,38 @@ async function registerFlow(event) {
   }
 }
 
-async function loginFlow(event) {
+async function loginWithPassword(event) {
   event.preventDefault();
-  const data = new FormData(event.currentTarget);
+  const fields = accountFields(event.currentTarget);
+  status('login-status', 'Signing in.');
+  try {
+    await api('/api/auth/login/password', {
+      method: 'POST',
+      body: { account: fields.account, password: fields.password },
+    });
+    location.href = signedInPath();
+  } catch (error) {
+    status('login-status', error.message);
+  }
+}
+
+async function loginWithPasskey() {
+  const form = document.getElementById('login-form');
+  if (!form) return;
+  const fields = accountFields(form);
+  if (!fields.account) {
+    status('login-status', 'Enter your username.');
+    return;
+  }
   status('login-status', 'Waiting for the passkey prompt.');
   try {
-    const start = await api('/api/auth/login/options', { method: 'POST', body: { account: data.get('account') } });
+    const start = await api('/api/auth/login/options', { method: 'POST', body: { account: fields.account } });
     const credential = await navigator.credentials.get({ publicKey: publicKeyGet(start.publicKey) });
     await api('/api/auth/login/verify', {
       method: 'POST',
       body: { challenge_id: start.challenge_id, credential: credentialJson(credential) },
     });
-    const params = new URLSearchParams(location.search);
-    const next = params.get('return');
-    const safe = next && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && (next === '/app' || next === '/onboarding' || next.startsWith('/oauth/'));
-    location.href = safe ? `${base}${next}` : `${base}/app`;
+    location.href = signedInPath();
   } catch (error) {
     status('login-status', error.message);
   }
@@ -486,15 +554,62 @@ async function renderProfile(root) {
       note.textContent = error.message;
     }
   });
-  root.append(
+  const nodes = [
     card(`Account · ${user.display_name ?? ''} · ${username}`, [
       el('p', { text: user.display_name ?? '' }),
       el('p', { class: 'muted', text: `Username · ${username}` }),
       el('p', { class: 'muted', text: String(user.role ?? '') }),
     ]),
-    card(`Passkeys · ${listed.length}`, passkeyNodes),
-    card('Backup passkey', [backup, note]),
-  );
+  ];
+  if (user.must_change_password) nodes.unshift(temporaryPasswordNotice());
+  nodes.push(passwordCard(user, root), card(`Passkeys · ${listed.length}`, passkeyNodes), card('Backup passkey', [backup, note]));
+  root.append(...nodes);
+}
+
+function passwordCard(user, root) {
+  const hasPassword = Boolean(user.has_password);
+  const current = el('input', { name: 'current_password', type: 'password', autocomplete: 'current-password' });
+  const next = el('input', { name: 'new_password', type: 'password', autocomplete: 'new-password', required: 'required' });
+  const confirm = el('input', { name: 'confirm_password', type: 'password', autocomplete: 'new-password', required: 'required' });
+  const button = el('button', { type: 'button', text: hasPassword ? 'Change password' : 'Set password' });
+  const note = el('p', { class: 'status', id: 'password-status' });
+  const fields = [];
+  if (hasPassword) fields.push(field('Current password', current));
+  fields.push(field('New password', next), field('Confirm new password', confirm), button, note);
+  button.addEventListener('click', async () => {
+    note.textContent = '';
+    if (String(next.value).length < 8) {
+      note.textContent = 'Password must be at least 8 characters.';
+      return;
+    }
+    if (next.value !== confirm.value) {
+      note.textContent = 'New password and confirmation do not match.';
+      return;
+    }
+    try {
+      const body = { new_password: next.value, confirm_password: confirm.value };
+      if (hasPassword) body.current_password = current.value;
+      await api('/api/auth/password', { method: 'POST', body });
+      note.textContent = hasPassword ? 'Password changed.' : 'Password saved.';
+      renderProfile(root);
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  });
+  return card(hasPassword ? 'Change password' : 'Set a password', fields);
+}
+
+function temporaryPasswordNotice() {
+  const link = el('a', { href: '#profile', text: 'Change it in Profile' });
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (location.hash !== '#profile') history.replaceState(null, '', '#profile');
+    show('profile');
+  });
+  return el('section', { class: 'card attention password-notice' }, [
+    el('p', { text: 'This account is using a temporary password.' }),
+    link,
+  ]);
 }
 
 function passkeyLine(passkey) {
@@ -585,6 +700,14 @@ function userAdminCard(user, selfId, selfHandle) {
   }
   if (user.status === 'active') actions.append(action('Disable', () => api(`/api/admin/users/${user.id}/disable`, { method: 'POST', body: {} })));
   if (user.status === 'disabled') actions.append(action('Enable', () => api(`/api/admin/users/${user.id}/enable`, { method: 'POST', body: {} })));
+  const roleNote = el('p', { class: 'status' });
+  if (role === 'admin') {
+    if (!own) {
+      actions.append(confirmedAdminAction('Remove admin', 'Remove admin from this account?', () => api(`/api/admin/users/${user.id}/demote`, { method: 'POST', body: {} }), roleNote));
+    }
+  } else {
+    actions.append(confirmedAdminAction('Make admin', 'Make this account an admin?', () => api(`/api/admin/users/${user.id}/promote`, { method: 'POST', body: {} }), roleNote));
+  }
   if (!own) {
     actions.append(confirmAction('Delete', 'Permanently delete this account and its agents? This cannot be undone.', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
   }
@@ -597,6 +720,7 @@ function userAdminCard(user, selfId, selfHandle) {
   return card(user.display_name || username, [
     el('div', { class: 'admin-meta' }, meta),
     actions,
+    roleNote,
   ], {
     className: 'agent-card',
     summaryNodes: [
@@ -712,6 +836,21 @@ function metaSummary(meta) {
   return parts.join(' · ');
 }
 
+function confirmedAdminAction(label, message, run, note) {
+  const button = el('button', { type: 'button', class: 'ghost', text: label });
+  button.addEventListener('click', async () => {
+    if (!window.confirm(message)) return;
+    note.textContent = '';
+    try {
+      await run();
+      document.querySelector('[data-view="admin"]')?.click();
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  });
+  return button;
+}
+
 function action(label, run) {
   const button = el('button', { type: 'button', class: 'ghost', text: label });
   button.addEventListener('click', async () => {
@@ -797,6 +936,7 @@ async function renderHome(root) {
       create,
     ]),
   );
+  if (me.user?.must_change_password) root.append(temporaryPasswordNotice());
   if (pending.length > 0 || pendingUsers.length > 0) {
     const attention = el('section', { class: 'card attention' });
     attention.append(el('h2', { text: 'Needs attention' }));
@@ -1068,7 +1208,13 @@ async function bootOnboarding() {
   }
 }
 
-document.getElementById('register-form')?.addEventListener('submit', registerFlow);
-document.getElementById('login-form')?.addEventListener('submit', loginFlow);
+document.getElementById('register-form')?.addEventListener('submit', registerWithPassword);
+document.getElementById('passkey-register')?.addEventListener('click', () => {
+  registerWithPasskey();
+});
+document.getElementById('login-form')?.addEventListener('submit', loginWithPassword);
+document.getElementById('passkey-signin')?.addEventListener('click', () => {
+  loginWithPasskey();
+});
 bootApp();
 bootOnboarding();

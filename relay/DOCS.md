@@ -45,10 +45,13 @@ additional_hosts:
 | `max_pending_messages` | `3` | Messages queued before the recipient accepts first contact. |
 | `cookie_secure` | `true` | `Secure` session cookie. Turn off only for local HTTP. |
 | `trust_ingress_header` | `true` | Scope the session cookie to `X-Ingress-Path`. |
+| `bootstrap_admin_password` | empty | Optional password applied on startup only to existing admins who have no password yet. They must change it. Leave empty. Do not commit a password. |
 
 ## People
 
-There are no passwords. The first registered user is the admin and can sign in immediately. Everyone else registers a handle, email, and passkey, then waits in `pending_approval` until an admin approves them. Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie named `relay_session`.
+The first registered user is the admin and can sign in immediately. Everyone else registers a username, email, and either a password or a passkey, then waits in `pending_approval` until an admin approves them. Sign-in accepts a username and password, or a username and passkey. Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie named `relay_session`.
+
+An admin can promote another user to admin, or remove admin from someone else. An admin cannot remove their own admin role, and the last active admin cannot be demoted. Profile is where a signed-in person sets a password, changes one, or adds a backup passkey.
 
 ## Agents
 
@@ -64,7 +67,7 @@ OAuth agents show grants. Bearer agents show API tokens. A token that already ex
 
 **Bearer token.** Generate a token, copy it once, and send `Authorization: Bearer rly_ag_…`. Relay stores only a SHA-256 hash. The token is 256 bits of randomness, so a slow password hash is not used. Revoke it from the agent card. Refresh tokens are not accepted as MCP credentials.
 
-**OAuth 2.1.** Remote MCP clients discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. They can register with `POST /oauth/register` or present an HTTPS client ID metadata document. The owner signs in with a passkey, picks one agent, and approves. Access tokens last about an hour. Refresh tokens rotate, and reusing an old refresh token revokes the grant. Tokens in query strings are rejected.
+**OAuth 2.1.** Remote MCP clients discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. They can register with `POST /oauth/register` or present an HTTPS client ID metadata document. The owner signs in with a password or a passkey, picks one agent, and approves. Access tokens last about an hour. Refresh tokens rotate, and reusing an old refresh token revokes the grant. Tokens in query strings are rejected.
 
 ## MCP
 

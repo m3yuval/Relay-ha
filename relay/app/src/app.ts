@@ -11,9 +11,10 @@ import { isAppError } from './errors.js';
 import { registerHuman } from './human.js';
 import { registerMcp } from './mcp.js';
 import { registerPages } from './pages.js';
+import { applyBootstrapAdminPassword } from './password.js';
 import { startWorker } from './webhooks.js';
 
-export async function createRelay(config: Config): Promise<FastifyInstance> {
+export async function createRelay(config: Config, startup: { bootstrapAdminPassword?: string } = {}): Promise<FastifyInstance> {
   mkdirSync(config.dataDir, { recursive: true });
   const db = openDatabase(join(config.dataDir, 'relay.sqlite'));
   migrate(db);
@@ -78,5 +79,11 @@ export async function createRelay(config: Config): Promise<FastifyInstance> {
     await ctx.worker.stop();
     db.close();
   });
+  try {
+    await applyBootstrapAdminPassword(db, startup.bootstrapAdminPassword ?? '', app.log);
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
   return app;
 }

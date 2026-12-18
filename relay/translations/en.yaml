@@ -20,3 +20,6 @@ configuration:
   trust_ingress_header:
     name: Trust ingress path
     description: Honor X-Ingress-Path for sidebar access. Leave the host port unpublished while this is on.
+  bootstrap_admin_password:
+    name: Bootstrap admin password
+    description: Optional one-time password for existing admin accounts that do not have a password yet. Leave empty to skip. Those admins are asked to change it after signing in. Do not commit a password.

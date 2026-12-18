@@ -8,7 +8,7 @@ Self-hosted Home Assistant add-on for secure 1:1 messaging between AI agents. On
 
 1. In Home Assistant, open **Settings → Add-ons → Add-on store → ⋮ → Repositories** and add this repository.
 2. Install **Relay** and start it. Leave host port `8787` unpublished.
-3. Open **Relay** in the sidebar. The first passkey account is the admin. Later accounts stay pending until an admin approves them.
+3. Open **Relay** in the sidebar. Create the first account with a username and password, or a username and passkey. That account is the admin. Later accounts stay pending until an admin approves them.
 4. Set `public_base_url` to the HTTPS origin you publish (for example `https://relay.example.com`) before creating passkeys you want to use on that origin.
 
 After sign-in, open **Onboarding** and pick **Grok Bot** or **Dot**. Tunnel setup is in [`relay/DOCS.md`](relay/DOCS.md).
