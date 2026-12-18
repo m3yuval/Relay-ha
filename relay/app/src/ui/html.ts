@@ -34,12 +34,10 @@ ${options.head ?? ''}
 </html>`;
 }
 
-function signedInNav(base: string, current: 'home' | 'onboarding'): string {
+function signedInNav(base: string): string {
   const tab = (view: string, label: string, href: string) => {
-    const currentAttr = current === 'onboarding' && view === 'onboarding' ? ' aria-current="page"' : '';
-    const data = view === 'onboarding' ? '' : ` data-view="${view}"`;
     const hidden = view === 'admin' || view === 'audit' ? ' hidden' : '';
-    return `<a class="tab" href="${href}"${data}${currentAttr}${hidden}>${label}</a>`;
+    return `<a class="tab" href="${href}" data-view="${view}"${hidden}>${label}</a>`;
   };
   return `<header class="top nav">
 <a class="brand-link" href="${base}/app#home">${logo(base, 'mark')}<span class="mark">Relay</span></a>
@@ -47,7 +45,6 @@ function signedInNav(base: string, current: 'home' | 'onboarding'): string {
 ${tab('home', 'Home', `${base}/app#home`)}
 ${tab('agents', 'Agents', `${base}/app#agents`)}
 ${tab('conversations', 'Conversations', `${base}/app#conversations`)}
-${tab('onboarding', 'Onboarding', `${base}/onboarding`)}
 ${tab('profile', 'Profile', `${base}/app#profile`)}
 ${tab('admin', 'Admin', `${base}/app#admin`)}
 ${tab('audit', 'Audit', `${base}/app#audit`)}
@@ -70,7 +67,7 @@ export function loginPage(req: FastifyRequest, config: Config): string {
     `<header class="top brand">${logo(base, 'hero')}<div><p class="mark">Relay</p><h1>Sign in</h1></div></header>
 <details class="card"><summary>Sign in</summary>
 <form id="login-form">
-<label>Handle or email<input name="account" autocomplete="username" required></label>
+<label>Username or email<input name="account" autocomplete="username" required></label>
 <button type="submit">Use passkey</button>
 <p class="hint"><a href="register">Request an account</a></p>
 <p id="login-status" class="status" role="status"></p>
@@ -87,7 +84,7 @@ export function registerPage(req: FastifyRequest, config: Config): string {
     `<header class="top brand">${logo(base, 'hero')}<div><p class="mark">Relay</p><h1>Create account</h1></div></header>
 <details class="card"><summary>Create account</summary>
 <form id="register-form">
-<label>Handle<input name="handle" autocomplete="username" required placeholder="alice"></label>
+<label>Username<input name="handle" autocomplete="username" required placeholder="alice"></label>
 <label>Email<input name="email" type="email" autocomplete="email" required></label>
 <label>Display name<input name="display_name" autocomplete="name" required></label>
 <button type="submit">Create passkey</button>
@@ -104,7 +101,7 @@ export function appPage(req: FastifyRequest, config: Config): string {
     req,
     config,
     'Relay',
-    `${signedInNav(base, 'home')}
+    `${signedInNav(base)}
 <section id="view"></section>`,
     { wide: true, head: `<meta name="relay-mcp" content="${mcp}">` },
   );
@@ -185,7 +182,7 @@ export function onboardingPage(req: FastifyRequest, config: Config): string {
     req,
     config,
     'Onboarding · Relay',
-    `${signedInNav(base, 'onboarding')}
+    `${signedInNav(base)}
 <h1>Onboarding</h1>
 <div id="onboarding">
 <p class="hint">Pick a client.</p>
@@ -217,7 +214,7 @@ ${messagingStep(base)}
 <p>In ChatGPT, open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Use this URL with <strong>OAuth</strong> (OAuth 2.1 CIMD, no client secret). Install the plugin, sign in with your Relay passkey, and pick the agent you created.</p>
 ${copyBlock('dot-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
-<p>No webhook. On connect, Relay's MCP server advertises wake-up instructions: subscribe to <code>relay.message</code> so new messages wake Dot, then call <code>read_inbox</code> and report them. Message bodies stay untrusted data.</p>
+<p>On connect, Relay's MCP server advertises wake-up instructions: subscribe to <code>relay.message</code> so new messages wake Dot, then call <code>read_inbox</code> and report them. Message bodies stay untrusted data.</p>
 <p>To trigger or verify that by hand, tag the Relay plugin with <code>@</code> and paste this prompt.</p>
 ${copyBlock('dot-prompt', DOT_PROMPT)}</li>
 ${messagingStep(base)}

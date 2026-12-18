@@ -176,25 +176,47 @@ async function renderAgents(root, options = {}) {
     { value: 'bearer', label: 'Bearer token' },
   ]);
   authMethod.setAttribute('name', 'auth_method');
-  clientType.addEventListener('change', () => {
-    if (clientType.value === 'dot') authMethod.value = 'oauth';
-  });
   const discover = el('input', { type: 'checkbox', checked: 'checked' });
+  const discoverLabel = el('label', { class: 'choice' }, [discover, document.createTextNode('Discoverable')]);
+  const webhookUrl = el('input', { name: 'webhook_url', placeholder: 'https://example.com/hooks/relay' });
+  const webhookMode = el('select', { name: 'webhook_auth_mode' });
+  webhookMode.append(
+    el('option', { value: 'bearer', text: 'Grok Bot (Bearer)' }),
+    el('option', { value: 'signature', text: 'Standard Webhooks (Generic)' }),
+  );
+  webhookMode.value = 'bearer';
+  const webhookSecret = el('input', { name: 'webhook_secret', type: 'password', autocomplete: 'new-password', spellcheck: 'false' });
+  const webhookBox = el('div', { class: 'create-webhook' }, [
+    field('Webhook URL', webhookUrl),
+    field('Webhook type', webhookMode),
+    field('Webhook key', webhookSecret),
+  ]);
+  function syncCreateClient() {
+    if (clientType.value === 'dot') authMethod.value = 'oauth';
+    const grok = clientType.value === 'grok_bot';
+    if (grok) {
+      if (!webhookBox.isConnected) discoverLabel.before(webhookBox);
+    } else {
+      webhookBox.remove();
+    }
+  }
+  clientType.addEventListener('change', syncCreateClient);
   const formStatus = el('p', { class: 'status' });
   form.append(
     field('Handle', handle),
     field('Display name', name),
     field('Client type', clientType),
     field('Auth method', authMethod),
-    el('label', { class: 'choice' }, [discover, document.createTextNode('Discoverable')]),
+    discoverLabel,
     el('button', { type: 'submit', text: 'Create' }),
     formStatus,
   );
+  syncCreateClient();
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     formStatus.textContent = '';
     try {
-      await api('/api/agents', {
+      const created = await api('/api/agents', {
         method: 'POST',
         body: {
           handle: handle.value,
@@ -204,6 +226,12 @@ async function renderAgents(root, options = {}) {
           auth_method: authMethod.value,
         },
       });
+      if (clientType.value === 'grok_bot' && webhookUrl.value.trim()) {
+        await api(`/api/agents/${created.agent.id}/webhook`, {
+          method: 'PUT',
+          body: { url: webhookUrl.value.trim(), secret: webhookSecret.value, auth_mode: webhookMode.value },
+        });
+      }
       renderAgents(root);
     } catch (error) {
       formStatus.textContent = error.message;
@@ -228,11 +256,8 @@ async function agentCard(agent) {
   const clientType = knownClientType(detail.client_type);
   const authMethod = detail.auth_method === 'bearer' ? 'bearer' : 'oauth';
   const body = [];
-  if (clientType === 'dot') {
-    body.push(card('Wake-up · MCP Events', [el('p', { class: 'muted', text: 'Wake-up: MCP Events (automatic)' })]));
-  } else {
-    body.push(card(webhookTitle(detail), webhookSection(agent, detail, clientType)));
-  }
+  if (clientType === 'grok_bot') body.push(card(webhookTitle(detail), webhookSection(agent, detail, clientType)));
+  else if (clientType === 'dot') body.push(wakeUpSection(detail));
   body.push(card(authTitle(detail, authMethod), authSection(agent, detail, authMethod)));
   body.push(card(blockTitle(detail), blockSection(agent, detail)));
   return card(detail.handle, body, {
@@ -249,6 +274,18 @@ async function agentCard(agent) {
       ]),
     ],
   });
+}
+
+function wakeUpSection(detail) {
+  const wake = detail.wake_up ?? {};
+  const subscribed = wake.subscribed === true;
+  const nodes = [el('p', { text: subscribed ? 'Wake-up: Subscribed' : 'Wake-up: Not subscribed' })];
+  if (subscribed) {
+    nodes.push(el('p', { class: 'muted', text: wake.event || 'relay.message' }));
+    if (wake.last_delivery_at) nodes.push(el('p', { class: 'muted', text: `Last delivered ${wake.last_delivery_at}` }));
+    else if (wake.created_at) nodes.push(el('p', { class: 'muted', text: `Subscribed ${wake.created_at}` }));
+  }
+  return card(subscribed ? 'Wake-up service · Subscribed' : 'Wake-up service · Not subscribed', nodes);
 }
 
 function webhookTitle(detail) {
@@ -429,7 +466,7 @@ async function renderProfile(root) {
   if (token !== showToken) return;
   root.replaceChildren();
   const user = me.user ?? {};
-  const handle = String(user.handle ?? '').replace(/^@/, '');
+  const username = plainUsername(user.handle);
   const listed = passkeys.passkeys ?? [];
   const passkeyNodes = listed.length === 0 ? [el('p', { class: 'muted', text: 'No passkeys yet.' })] : listed.map((passkey) => el('p', { text: passkeyLine(passkey) }));
   const backup = el('button', { type: 'button', text: 'Add backup passkey' });
@@ -450,9 +487,10 @@ async function renderProfile(root) {
     }
   });
   root.append(
-    card(`Account · ${user.display_name ?? ''} · @${handle} · ${user.role ?? ''}`, [
+    card(`Account · ${user.display_name ?? ''} · ${username}`, [
       el('p', { text: user.display_name ?? '' }),
-      el('p', { class: 'muted', text: `@${handle} · ${user.role ?? ''}` }),
+      el('p', { class: 'muted', text: `Username · ${username}` }),
+      el('p', { class: 'muted', text: String(user.role ?? '') }),
     ]),
     card(`Passkeys · ${listed.length}`, passkeyNodes),
     card('Backup passkey', [backup, note]),
@@ -492,33 +530,124 @@ async function renderConversations(root) {
   }
 }
 
+function plainUsername(value) {
+  return String(value ?? '').replace(/^@/, '');
+}
+
+function userStatusLabel(status) {
+  if (status === 'pending_approval') return 'pending';
+  if (status === 'active' || status === 'disabled' || status === 'rejected') return status;
+  return String(status ?? '');
+}
+
+function connectionLabel(agent) {
+  const bearer = agent.auth_method === 'bearer';
+  if (bearer) return agent.token_live ? 'Bearer' : 'Unconnected';
+  return agent.grant_live ? 'OAuth Connected' : 'Unconnected';
+}
+
+function adminWakeLine(agent) {
+  const type = knownClientType(agent.client_type);
+  if (type === 'grok_bot') return agent.webhook_set ? 'Webhook active' : 'No webhook';
+  if (type === 'dot') return agent.wake_up?.subscribed ? 'Wake-up active' : 'Wake-up not subscribed';
+  return '';
+}
+
 async function renderAdmin(root) {
   const token = showToken;
   const [me, users, agents] = await Promise.all([api('/api/me'), api('/api/admin/users'), api('/api/admin/agents')]);
   if (token !== showToken) return;
   root.replaceChildren();
   const selfId = me.user?.id ?? '';
-  const selfHandle = String(me.user?.handle ?? '').replace(/^@/, '');
-  for (const user of users.users) {
-    const handle = String(user.handle ?? '').replace(/^@/, '');
-    const own = (selfId && user.id === selfId) || handle === selfHandle;
-    const row = el('div', { class: 'row' }, [el('span', { text: `${user.handle} · ${user.email} · ${user.status}` })]);
-    if (user.status === 'pending_approval') {
-      row.append(action('Approve', () => api(`/api/admin/users/${user.id}/approve`, { method: 'POST', body: {} })));
-      row.append(action('Reject', () => api(`/api/admin/users/${user.id}/reject`, { method: 'POST', body: {} })));
-    }
-    if (user.status === 'active') row.append(action('Disable', () => api(`/api/admin/users/${user.id}/disable`, { method: 'POST', body: {} })));
-    if (!own) {
-      row.append(confirmAction('Delete', 'Permanently delete this account and its agents? This cannot be undone.', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
-    }
-    root.append(card(`${user.display_name} · @${handle} · ${user.status}`, [row]));
+  const selfHandle = plainUsername(me.user?.handle);
+  const people = el('section', { class: 'admin-section', 'aria-label': 'Users' });
+  people.append(el('h2', { class: 'section-label', text: 'Users' }));
+  const userList = users.users ?? [];
+  if (userList.length === 0) people.append(el('p', { class: 'muted', text: 'No users yet.' }));
+  for (const user of userList) people.append(userAdminCard(user, selfId, selfHandle));
+  const handles = el('section', { class: 'admin-section', 'aria-label': 'Agents' });
+  handles.append(el('h2', { class: 'section-label', text: 'Agents' }));
+  const agentList = agents.agents ?? [];
+  if (agentList.length === 0) handles.append(el('p', { class: 'muted', text: 'No agents yet.' }));
+  for (const agent of agentList) handles.append(agentAdminCard(agent));
+  root.append(people, handles);
+}
+
+function userAdminCard(user, selfId, selfHandle) {
+  const username = plainUsername(user.handle);
+  const own = (selfId && user.id === selfId) || username === selfHandle;
+  const role = user.role === 'admin' ? 'admin' : 'user';
+  const status = userStatusLabel(user.status);
+  const actions = el('div', { class: 'row' });
+  if (user.status === 'pending_approval') {
+    actions.append(action('Approve', () => api(`/api/admin/users/${user.id}/approve`, { method: 'POST', body: {} })));
+    actions.append(action('Reject', () => api(`/api/admin/users/${user.id}/reject`, { method: 'POST', body: {} })));
   }
-  for (const agent of agents.agents) {
-    const button = action(agent.status === 'blocked' ? 'Unblock' : 'Block', () =>
-      api(`/api/admin/agents/${agent.id}/${agent.status === 'blocked' ? 'unblock' : 'block'}`, { method: 'POST', body: {} }),
-    );
-    root.append(card(`${agent.handle} · ${agent.owner_handle} · ${agent.status}`, [el('div', { class: 'row' }, [el('span', { text: agent.status }), button])]));
+  if (user.status === 'active') actions.append(action('Disable', () => api(`/api/admin/users/${user.id}/disable`, { method: 'POST', body: {} })));
+  if (user.status === 'disabled') actions.append(action('Enable', () => api(`/api/admin/users/${user.id}/enable`, { method: 'POST', body: {} })));
+  if (!own) {
+    actions.append(confirmAction('Delete', 'Permanently delete this account and its agents? This cannot be undone.', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
   }
+  const meta = [
+    el('p', { text: user.display_name || username }),
+    el('p', { class: 'muted', text: `Username ${username}` }),
+  ];
+  if (user.email) meta.push(el('p', { class: 'muted', text: user.email }));
+  meta.push(el('p', { class: 'muted', text: `${role} · ${status}` }));
+  return card(user.display_name || username, [
+    el('div', { class: 'admin-meta' }, meta),
+    actions,
+  ], {
+    className: 'agent-card',
+    summaryNodes: [
+      el('span', { class: 'agent-summary' }, [
+        el('span', { class: 'agent-handle', text: user.display_name || username }),
+        el('span', { class: 'agent-meta' }, [
+          el('span', { class: 'badge', text: username }),
+          el('span', { class: 'badge', text: role }),
+          el('span', { class: 'badge', text: status }),
+        ]),
+      ]),
+    ],
+  });
+}
+
+function agentAdminCard(agent) {
+  const type = knownClientType(agent.client_type);
+  const wake = adminWakeLine(agent);
+  const owner = agent.owner_display_name || plainUsername(agent.owner_username || agent.owner_handle);
+  const username = plainUsername(agent.owner_username || agent.owner_handle);
+  const button = action(agent.status === 'blocked' ? 'Unblock' : 'Block', () =>
+    api(`/api/admin/agents/${agent.id}/${agent.status === 'blocked' ? 'unblock' : 'block'}`, { method: 'POST', body: {} }),
+  );
+  const meta = [
+    el('p', { class: 'tile-title', text: agent.handle }),
+    el('p', { text: agent.display_name || agent.handle }),
+    el('p', { class: 'muted', text: `Owner ${owner} · ${username}` }),
+    el('p', { text: `${CLIENT_LABEL[type]} · ${connectionLabel(agent)}` }),
+  ];
+  if (wake) meta.push(el('p', { text: wake }));
+  if (agent.status === 'blocked') meta.push(el('p', { class: 'muted', text: 'Blocked' }));
+  const badges = [
+    el('span', { class: 'badge', text: CLIENT_LABEL[type] }),
+    el('span', { class: 'badge', text: connectionLabel(agent) }),
+  ];
+  if (wake) badges.push(el('span', { class: 'badge', text: wake }));
+  return card(agent.handle, [
+    el('div', { class: 'admin-meta' }, meta),
+    el('div', { class: 'row' }, [button]),
+  ], {
+    className: 'agent-card',
+    summaryNodes: [
+      el('span', { class: 'agent-summary' }, [
+        el('span', { class: 'agent-handle', text: agent.handle }),
+        el('span', { class: 'agent-meta' }, [
+          el('span', { class: 'muted', text: agent.display_name || '' }),
+          ...badges,
+        ]),
+      ]),
+    ],
+  });
 }
 
 function requestCard(item) {
@@ -758,6 +887,11 @@ async function renderHome(root) {
     convo.append(el('div', { class: 'mcp-bar' }, [el('code', { id: 'home-mcp', text: mcp }), copy]));
   }
   root.append(convo);
+  root.append(
+    el('div', { class: 'home-onboarding-wrap' }, [
+      el('a', { class: 'tab home-onboarding', href: `${base}/onboarding`, text: 'Onboarding' }),
+    ]),
+  );
 }
 
 function homeSummary(agents, pending) {
@@ -769,11 +903,12 @@ function homeSummary(agents, pending) {
 }
 
 function agentWakeLine(agent) {
-  const client = CLIENT_LABEL[knownClientType(agent.client_type)] ?? 'Other';
+  const type = knownClientType(agent.client_type);
+  const client = CLIENT_LABEL[type] ?? 'Other';
   const auth = agent.auth_method === 'bearer' ? 'Bearer' : 'OAuth';
-  const dot = knownClientType(agent.client_type) === 'dot';
-  const wake = dot ? (agent.connected ? 'MCP Events active' : 'MCP Events') : agent.webhook_set ? 'Webhook active' : 'No webhook';
-  return `${client} · ${auth} · ${wake}`;
+  if (type === 'grok_bot') return `${client} · ${auth} · ${agent.webhook_set ? 'Webhook active' : 'No webhook'}`;
+  if (type === 'dot') return `${client} · ${auth} · ${agent.wake_up?.subscribed ? 'Wake-up active' : 'Wake-up not subscribed'}`;
+  return `${client} · ${auth}`;
 }
 
 function conversationPeer(item, handles) {

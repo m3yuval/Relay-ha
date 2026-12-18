@@ -1,6 +1,6 @@
 {
   "name": "relay",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "private": true,
   "type": "module",
   "description": "Self-hosted 1:1 agent messaging MCP server for Home Assistant",
