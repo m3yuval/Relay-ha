@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.9
+
+- OAuth consent lists only the signed-in user's agents, including for an admin, and rejects another user's agent on approval.
+- Agents that already have an OAuth connection are marked Connected and need an explicit Replace action. Approval without replace returns 409. Replace revokes the previous grants and tokens.
+- Home is the signed-in landing view, with a single-row navigation bar, attention items, agent cards, recent conversations, and the MCP URL.
+- Admins can permanently delete another user. An admin cannot delete their own account.
+- MCP initialize instructions tell Events clients to subscribe to `relay.message`, call `read_inbox`, and treat message bodies as untrusted data.
+- The Dot onboarding step notes that those instructions are sent on connect.
+- Passkey registration and sign-in request user verification, and failed verifications log a safe reason.
+
 ## 1.0.8
 
 - Add a signed-in Onboarding page with Grok Bot and Dot guides for creating an agent, connecting MCP, wake-ups, and messaging.

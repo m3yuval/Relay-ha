@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { api, createAgentToken, createTestApp, json, mcp, registerAccount } from './helpers.js';
+import { api, createAgentToken, createTestApp, json, loginAccount, mcp, registerAccount } from './helpers.js';
 
 function pkce() {
   const verifier = randomBytes(32).toString('base64url');
@@ -355,6 +355,138 @@ describe('oauth 2.1', () => {
     }
   });
 
+  it('lists only the signed-in user agents and requires replace for a connected handle', async () => {
+    const test = await createTestApp();
+    try {
+      const admin = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(test.app, admin.cookie!, 'alpha', 'Alpha');
+      const taken = await createAgentToken(test.app, admin.cookie!, 'beta', 'Beta');
+      const bob = await registerAccount(test.app, { handle: 'bob', email: 'bob@example.com', display_name: 'Bob' });
+      const users = json<{ users: { id: string; handle: string }[] }>(await api(test.app, { url: '/api/admin/users', cookie: admin.cookie }));
+      await api(test.app, {
+        method: 'POST',
+        url: `/api/admin/users/${users.users.find((user) => user.handle === 'bob')?.id}/approve`,
+        cookie: admin.cookie,
+        body: {},
+      });
+      const bobLogin = await loginAccount(test.app, 'bob', bob.authenticator);
+      const other = await createAgentToken(test.app, bobLogin.cookie!, 'other', 'Other');
+      const registered = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/register',
+        body: {
+          client_name: 'Example Client',
+          redirect_uris: ['http://127.0.0.1:9/callback'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+      const clientId = json<{ client_id: string }>(registered).client_id;
+      const first = await connectAgent(test.app, admin.cookie!, clientId, taken.agent.id);
+      expect(first.statusCode).toBe(200);
+      const { verifier, challenge } = pkce();
+      const authorizeUrl = `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=xyz`;
+      const jsonConsent = await api(test.app, {
+        url: authorizeUrl,
+        cookie: admin.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(jsonConsent.statusCode).toBe(200);
+      const consent = json<{
+        request_id: string;
+        agents: { id: string; handle: string; connected: boolean; client_name: string | null }[];
+      }>(jsonConsent);
+      const handles = consent.agents.map((agent) => agent.handle);
+      expect(handles).toEqual(['@alpha', '@beta']);
+      expect(handles).not.toContain('@other');
+      expect(consent.agents.find((agent) => agent.handle === '@alpha')?.connected).toBe(false);
+      expect(consent.agents.find((agent) => agent.handle === '@beta')).toMatchObject({
+        connected: true,
+        client_name: 'Example Client',
+      });
+
+      const page = await api(test.app, { url: authorizeUrl, cookie: admin.cookie });
+      expect(page.statusCode).toBe(200);
+      expect(page.body).toContain('@alpha');
+      expect(page.body).toContain('@beta');
+      expect(page.body).not.toContain('@other');
+      expect(page.body).toContain('Connected');
+      expect(page.body).toContain('Example Client');
+      expect(page.body).toContain('>Replace</button>');
+      expect(page.body).toContain('name="replace" value="true"');
+      expect(page.body).toContain('class="logo logo-mark"');
+      const beta = consent.agents.find((agent) => agent.handle === '@beta');
+      expect(page.body).not.toContain(`type="radio" name="agent_id" value="${beta?.id}"`);
+
+      const blocked = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: admin.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: beta?.id },
+      });
+      expect(blocked.statusCode).toBe(409);
+      expect(json(blocked)).toMatchObject({ error: 'already_connected' });
+      const probe = {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      };
+      const still = await mcp(test.app, first.tokens.access_token, probe);
+      expect(still.statusCode).toBe(200);
+
+      const foreign = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: admin.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: other.agent.id, replace: true },
+      });
+      expect(foreign.statusCode).toBe(400);
+      expect(json(foreign).error).toBe('invalid_target');
+
+      const replaced = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: admin.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: beta?.id, replace: true },
+      });
+      expect(replaced.statusCode).toBe(200);
+      const oldAccess = await mcp(test.app, first.tokens.access_token, { ...probe, id: 2 });
+      expect(oldAccess.statusCode).toBe(401);
+      const oldRefresh = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: {
+          grant_type: 'refresh_token',
+          refresh_token: first.tokens.refresh_token,
+          client_id: clientId,
+          resource: 'http://localhost/mcp',
+        },
+      });
+      expect(oldRefresh.statusCode).toBe(400);
+      const code = new URL(json<{ redirect_to: string }>(replaced).redirect_to).searchParams.get('code') ?? '';
+      const issued = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: {
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: 'http://127.0.0.1:9/callback',
+          client_id: clientId,
+          code_verifier: verifier,
+          resource: 'http://localhost/mcp',
+        },
+      });
+      expect(issued.statusCode).toBe(200);
+    } finally {
+      await test.close();
+    }
+  });
+
   it('rejects a consent post from a foreign origin', async () => {
     const test = await createTestApp();
     try {
@@ -422,7 +554,7 @@ async function grantScope(app: Parameters<typeof api>[0], cookie: string, client
     url: '/oauth/authorize',
     cookie,
     headers: { accept: 'application/json' },
-    body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+    body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id, replace: true },
   });
   const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
   const issued = await app.inject({
@@ -441,6 +573,39 @@ async function grantScope(app: Parameters<typeof api>[0], cookie: string, client
   });
   expect(issued.statusCode).toBe(200);
   return json<{ access_token: string; refresh_token: string; scope: string }>(issued);
+}
+
+async function connectAgent(app: Parameters<typeof api>[0], cookie: string, clientId: string, agentId: string) {
+  const { verifier, challenge } = pkce();
+  const redirectUri = 'http://127.0.0.1:9/callback';
+  const authorize = await api(app, {
+    url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+    cookie,
+    headers: { accept: 'application/json' },
+  });
+  const consent = json<{ request_id: string }>(authorize);
+  const approved = await api(app, {
+    method: 'POST',
+    url: '/oauth/authorize',
+    cookie,
+    headers: { accept: 'application/json' },
+    body: { request_id: consent.request_id, agent_id: agentId },
+  });
+  const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
+  const issued = await app.inject({
+    method: 'POST',
+    url: '/oauth/token',
+    headers: { host: 'localhost', 'content-type': 'application/json' },
+    payload: {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: 'http://localhost/mcp',
+    },
+  });
+  return { statusCode: issued.statusCode, tokens: json<{ access_token: string; refresh_token: string }>(issued) };
 }
 
 function postConsent(

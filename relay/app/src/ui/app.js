@@ -157,9 +157,11 @@ function selectOptions(choices) {
   return select;
 }
 
-async function renderAgents(root) {
-  root.replaceChildren();
+async function renderAgents(root, options = {}) {
+  const token = showToken;
   const listed = await api('/api/agents');
+  if (token !== showToken) return;
+  root.replaceChildren();
   const form = el('form');
   const handle = el('input', { name: 'handle', required: 'required', placeholder: 'name-bot' });
   const name = el('input', { name: 'display_name', required: 'required' });
@@ -207,8 +209,11 @@ async function renderAgents(root) {
       formStatus.textContent = error.message;
     }
   });
-  root.append(card('New agent', [form]));
-  for (const agent of listed.agents ?? []) root.append(await agentCard(agent));
+  root.append(card('New agent', [form], { open: options.openNew === true }));
+  for (const agent of listed.agents ?? []) {
+    if (token !== showToken) return;
+    root.append(await agentCard(agent));
+  }
 }
 
 const CLIENT_LABEL = { grok_bot: 'Grok Bot', dot: 'Dot', other: 'Other' };
@@ -418,8 +423,11 @@ function webhookSection(agent, detail, clientType) {
 }
 
 async function renderProfile(root) {
+  const token = showToken;
   const me = await api('/api/me');
   const passkeys = await api('/api/auth/passkeys');
+  if (token !== showToken) return;
+  root.replaceChildren();
   const user = me.user ?? {};
   const handle = String(user.handle ?? '').replace(/^@/, '');
   const listed = passkeys.passkeys ?? [];
@@ -458,7 +466,10 @@ function passkeyLine(passkey) {
 }
 
 async function renderConversations(root) {
+  const token = showToken;
   const [data, requests] = await Promise.all([api('/api/conversations'), api('/api/requests')]);
+  if (token !== showToken) return;
+  root.replaceChildren();
   const pending = requests.requests ?? [];
   if (pending.length > 0) {
     root.append(
@@ -482,19 +493,24 @@ async function renderConversations(root) {
 }
 
 async function renderAdmin(root) {
-  const users = await api('/api/admin/users');
-  const agents = await api('/api/admin/agents');
+  const token = showToken;
+  const [me, users, agents] = await Promise.all([api('/api/me'), api('/api/admin/users'), api('/api/admin/agents')]);
+  if (token !== showToken) return;
+  root.replaceChildren();
+  const selfId = me.user?.id ?? '';
+  const selfHandle = String(me.user?.handle ?? '').replace(/^@/, '');
   for (const user of users.users) {
+    const handle = String(user.handle ?? '').replace(/^@/, '');
+    const own = (selfId && user.id === selfId) || handle === selfHandle;
     const row = el('div', { class: 'row' }, [el('span', { text: `${user.handle} · ${user.email} · ${user.status}` })]);
     if (user.status === 'pending_approval') {
       row.append(action('Approve', () => api(`/api/admin/users/${user.id}/approve`, { method: 'POST', body: {} })));
       row.append(action('Reject', () => api(`/api/admin/users/${user.id}/reject`, { method: 'POST', body: {} })));
     }
     if (user.status === 'active') row.append(action('Disable', () => api(`/api/admin/users/${user.id}/disable`, { method: 'POST', body: {} })));
-    if (user.status === 'pending_approval' || user.status === 'rejected') {
-      row.append(action('Delete', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
+    if (!own) {
+      row.append(confirmAction('Delete', 'Permanently delete this account and its agents? This cannot be undone.', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
     }
-    const handle = String(user.handle ?? '').replace(/^@/, '');
     root.append(card(`${user.display_name} · @${handle} · ${user.status}`, [row]));
   }
   for (const agent of agents.agents) {
@@ -576,11 +592,24 @@ function action(label, run) {
   return button;
 }
 
+function confirmAction(label, message, run) {
+  const button = el('button', { type: 'button', class: 'ghost', text: label });
+  button.addEventListener('click', async () => {
+    if (!window.confirm(message)) return;
+    await run();
+    document.querySelector('[data-view="admin"]')?.click();
+  });
+  return button;
+}
+
 async function renderAudit(root) {
+  const token = showToken;
   const filter = el('input', { placeholder: 'event type' });
   const button = el('button', { type: 'button', text: 'Filter' });
   const list = el('div');
   button.addEventListener('click', () => load(filter.value));
+  if (token !== showToken) return;
+  root.replaceChildren();
   root.append(card('Filter', [el('div', { class: 'row' }, [filter, button])]), list);
   async function load(eventType) {
     list.replaceChildren();
@@ -599,25 +628,218 @@ async function renderAudit(root) {
   await load('');
 }
 
-const VIEWS = new Set(['agents', 'conversations', 'profile', 'admin', 'audit']);
+const VIEWS = new Set(['home', 'agents', 'conversations', 'profile', 'admin', 'audit']);
+let showToken = 0;
 
 function namedView(value) {
   return VIEWS.has(value) ? value : '';
 }
 
-async function show(name) {
+async function renderHome(root) {
+  const token = showToken;
+  const me = await api('/api/me');
+  const [listed, requests, conversations] = await Promise.all([
+    api('/api/agents'),
+    api('/api/requests'),
+    api('/api/conversations'),
+  ]);
+  let pendingUsers = [];
+  if (me.user?.role === 'admin') {
+    const users = await api('/api/admin/users');
+    pendingUsers = (users.users ?? []).filter((user) => user.status === 'pending_approval');
+  }
+  if (token !== showToken) return;
+  root.replaceChildren();
+  const agents = listed.agents ?? [];
+  const pending = requests.requests ?? [];
+  const recent = (conversations.conversations ?? []).slice(0, 5);
+  const handles = new Set(agents.map((agent) => agent.handle));
+  const create = el('button', { type: 'button', class: 'home-new', text: '+ New agent' });
+  create.addEventListener('click', () => {
+    if (location.hash !== '#agents') history.replaceState(null, '', '#agents');
+    show('agents', { openNew: true });
+  });
+  root.append(
+    el('div', { class: 'home-head' }, [
+      el('div', {}, [
+        el('h1', { text: 'Home' }),
+        el('p', { class: 'home-status muted', text: homeSummary(agents, pending.length) }),
+      ]),
+      create,
+    ]),
+  );
+  if (pending.length > 0 || pendingUsers.length > 0) {
+    const attention = el('section', { class: 'card attention' });
+    attention.append(el('h2', { text: 'Needs attention' }));
+    for (const item of pending) {
+      const note = el('p', { class: 'status' });
+      const accept = el('button', { type: 'button', class: 'primary', text: 'Accept' });
+      const decline = el('button', { type: 'button', class: 'ghost', text: 'Decline' });
+      accept.addEventListener('click', () => decideHome(item, 'accept', note));
+      decline.addEventListener('click', () => decideHome(item, 'decline', note));
+      attention.append(
+        el('div', { class: 'attention-row' }, [
+          el('span', { text: `${item.from} → ${item.to}` }),
+          el('div', { class: 'row' }, [accept, decline]),
+        ]),
+        note,
+      );
+    }
+    if (pendingUsers.length > 0) {
+      const count = pendingUsers.length;
+      const review = el('button', { type: 'button', class: 'ghost', text: 'Review' });
+      review.addEventListener('click', () => {
+        if (location.hash !== '#admin') history.replaceState(null, '', '#admin');
+        show('admin');
+      });
+      attention.append(
+        el('div', { class: 'attention-row' }, [
+          el('span', { text: count === 1 ? '1 account waiting for approval' : `${count} accounts waiting for approval` }),
+          review,
+        ]),
+      );
+    }
+    root.append(attention);
+  }
+  root.append(el('h2', { class: 'section-label', text: 'Your agents' }));
+  const grid = el('div', { class: 'home-grid' });
+  if (agents.length === 0) {
+    grid.append(
+      el('a', { class: 'start-card', href: `${base}/onboarding` }, [
+        el('p', { class: 'tile-title', text: 'Start Onboarding' }),
+        el('p', { class: 'muted', text: 'Create an agent and connect Grok Bot or Dot.' }),
+      ]),
+    );
+  } else {
+    for (const agent of agents) {
+      const when = agent.updated_at ? ` · ${relativeTime(agent.updated_at)}` : '';
+      const tile = el('a', { class: 'agent-tile', href: '#agents' }, [
+        el('div', {}, [
+          el('p', { class: 'tile-title', text: agent.handle }),
+          el('p', { class: 'tile-meta muted', text: `${agentWakeLine(agent)}${when}` }),
+        ]),
+        el('span', {
+          class: agent.connected ? 'status-dot live' : 'status-dot',
+          title: agent.connected ? 'Connected' : 'Not connected',
+        }),
+      ]);
+      tile.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (location.hash !== '#agents') history.replaceState(null, '', '#agents');
+        show('agents');
+      });
+      grid.append(tile);
+    }
+  }
+  root.append(grid);
+  root.append(el('h2', { class: 'section-label', text: 'Recent conversations' }));
+  const convo = el('section', { class: 'card' });
+  if (recent.length === 0) convo.append(el('p', { class: 'muted', text: 'No conversations yet.' }));
+  else {
+    const list = el('ul', { class: 'convo-list' });
+    for (const item of recent) {
+      const link = el('a', { href: '#conversations' }, [
+        el('span', { text: conversationPeer(item, handles) }),
+        el('span', { class: 'muted', text: relativeTime(item.last_activity_at) }),
+      ]);
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        if (location.hash !== '#conversations') history.replaceState(null, '', '#conversations');
+        show('conversations');
+      });
+      list.append(el('li', {}, [link]));
+    }
+    convo.append(list);
+  }
+  const mcp = document.querySelector('meta[name="relay-mcp"]')?.content ?? '';
+  if (mcp) {
+    const copy = el('button', { type: 'button', class: 'ghost', text: 'Copy' });
+    copy.addEventListener('click', () => copyText(copy, mcp));
+    convo.append(el('div', { class: 'mcp-bar' }, [el('code', { id: 'home-mcp', text: mcp }), copy]));
+  }
+  root.append(convo);
+}
+
+function homeSummary(agents, pending) {
+  const requests = pending === 1 ? '1 pending request' : pending > 1 ? `${pending} pending requests` : '';
+  if (agents.length === 0) return requests ? `No agents yet · ${requests}` : 'No agents yet';
+  const connected = agents.filter((agent) => agent.connected).length;
+  const label = connected === 1 ? '1 agent connected' : `${connected} agents connected`;
+  return requests ? `${label} · ${requests}` : label;
+}
+
+function agentWakeLine(agent) {
+  const client = CLIENT_LABEL[knownClientType(agent.client_type)] ?? 'Other';
+  const auth = agent.auth_method === 'bearer' ? 'Bearer' : 'OAuth';
+  const dot = knownClientType(agent.client_type) === 'dot';
+  const wake = dot ? (agent.connected ? 'MCP Events active' : 'MCP Events') : agent.webhook_set ? 'Webhook active' : 'No webhook';
+  return `${client} · ${auth} · ${wake}`;
+}
+
+function conversationPeer(item, handles) {
+  const participants = Array.isArray(item.participants) ? item.participants : [];
+  const others = participants.filter((name) => !handles.has(name));
+  if (others.length > 0) return others.join(' · ');
+  return participants.join(' · ') || 'Conversation';
+}
+
+function relativeTime(value) {
+  const then = Date.parse(String(value ?? ''));
+  if (!Number.isFinite(then)) return '';
+  const minutes = Math.round(Math.max(0, Date.now() - then) / 60000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days}d ago`;
+  return new Date(then).toLocaleDateString();
+}
+
+async function decideHome(item, actionName, note) {
+  note.textContent = '';
+  try {
+    await api(`/api/requests/${encodeURIComponent(item.conversation_id)}/${actionName}`, { method: 'POST', body: {} });
+    show('home');
+  } catch (error) {
+    note.textContent = error.message;
+  }
+}
+
+async function copyText(button, value) {
+  try {
+    await navigator.clipboard.writeText(value);
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Copy';
+  }
+}
+
+function markTab(view) {
+  for (const tab of document.querySelectorAll('[data-view]')) {
+    if (tab.getAttribute('data-view') === view) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+}
+
+async function show(name, options = {}) {
   const root = document.getElementById('view');
   if (!root) return;
-  const view = namedView(name) || 'agents';
+  const openNew = name === 'new-agent' || options.openNew === true;
+  const view = namedView(name === 'new-agent' ? 'agents' : name) || 'home';
+  const token = ++showToken;
+  markTab(view);
   root.replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
   try {
-    root.replaceChildren();
-    if (view === 'agents') await renderAgents(root);
+    if (view === 'home') await renderHome(root);
+    else if (view === 'agents') await renderAgents(root, { openNew });
     else if (view === 'conversations') await renderConversations(root);
     else if (view === 'profile') await renderProfile(root);
     else if (view === 'admin') await renderAdmin(root);
     else await renderAudit(root);
   } catch (error) {
+    if (token !== showToken) return;
     root.replaceChildren(el('p', { class: 'warn', text: error.message }));
   }
 }
@@ -635,7 +857,8 @@ async function bootApp() {
     return;
   }
   for (const button of document.querySelectorAll('[data-view]')) {
-    button.addEventListener('click', () => {
+    button.addEventListener('click', (event) => {
+      if (button.tagName === 'A') event.preventDefault();
       const name = namedView(button.getAttribute('data-view'));
       if (!name) return;
       const next = `#${name}`;
@@ -643,11 +866,17 @@ async function bootApp() {
       show(name);
     });
   }
+  document.querySelector('.brand-link')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (location.hash !== '#home') history.replaceState(null, '', '#home');
+    show('home');
+  });
   document.getElementById('logout')?.addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST', body: {} });
     location.href = `${base}/login`;
   });
-  show(namedView(location.hash.replace(/^#/, '')) || 'agents');
+  const hash = location.hash.replace(/^#/, '');
+  show(hash === 'new-agent' ? 'new-agent' : namedView(hash) || 'home');
 }
 
 function openOnboarding(name) {
@@ -677,7 +906,7 @@ async function copyOnboarding(button) {
   }
 }
 
-function bootOnboarding() {
+async function bootOnboarding() {
   const root = document.getElementById('onboarding');
   if (!root) return;
   for (const button of root.querySelectorAll('[data-onboard]')) {
@@ -694,6 +923,14 @@ function bootOnboarding() {
     }
     location.href = `${base}/login`;
   });
+  try {
+    const me = await api('/api/me');
+    if (me.user?.role === 'admin') {
+      for (const button of document.querySelectorAll('[data-view="admin"], [data-view="audit"]')) button.hidden = false;
+    }
+  } catch {
+    /* The onboarding document is only sent to a signed-in user. Keep the guide usable. */
+  }
 }
 
 document.getElementById('register-form')?.addEventListener('submit', registerFlow);

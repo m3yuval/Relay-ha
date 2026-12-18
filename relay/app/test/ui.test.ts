@@ -16,9 +16,11 @@ function jsonResponse(payload: unknown): Response {
 }
 
 function shell(): void {
-  document.head.innerHTML = '<meta name="relay-base" content="">';
+  document.head.innerHTML = '<meta name="relay-base" content=""><meta name="relay-mcp" content="https://relay.example.com/mcp">';
   document.body.innerHTML = `
+    <a class="brand-link" href="#home">Relay</a>
     <nav>
+      <button type="button" data-view="home">Home</button>
       <button type="button" data-view="agents">Agents</button>
       <button type="button" data-view="conversations">Conversations</button>
       <button type="button" data-view="profile">Profile</button>
@@ -39,6 +41,7 @@ afterEach(() => {
 describe('agents ui', () => {
   it('renders agent cards collapsed by default', async () => {
     shell();
+    location.hash = '#agents';
     const detail = {
       id: 'agt_1',
       handle: '@alpha-bot',
@@ -112,6 +115,7 @@ describe('agents ui', () => {
 
   it('shows Dot without a webhook or bearer form, and Grok Bot with both', async () => {
     shell();
+    location.hash = '#agents';
     const dot = {
       id: 'agt_dot',
       handle: '@dot-bot',
@@ -222,6 +226,7 @@ describe('agents ui', () => {
 
   it('renders passkeys and backup registration on Profile, not on Agents', async () => {
     shell();
+    location.hash = '#agents';
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
@@ -266,6 +271,7 @@ describe('agents ui', () => {
 
   it('shows pending contact requests with Accept and Decline and no message text', async () => {
     shell();
+    location.hash = '#agents';
     const secretBody = 'pending-body-should-not-render';
     vi.stubGlobal(
       'fetch',
@@ -319,6 +325,7 @@ describe('agents ui', () => {
 
   it('starts every card collapsed on agents, conversations, profile, admin, and audit', async () => {
     shell();
+    location.hash = '#agents';
     const detail = {
       id: 'agt_1',
       handle: '@alpha-bot',
@@ -438,6 +445,132 @@ describe('agents ui', () => {
       expect(document.getElementById('view')?.textContent).toContain('@alpha-bot · @beta-bot');
     });
     expect(document.getElementById('view')?.textContent).not.toContain('New agent');
+  });
+});
+
+describe('home and admin delete', () => {
+  it('renders Home with an available agent, a connected agent, and attention', async () => {
+    shell();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/accept')) return jsonResponse({ ok: true });
+        const payload = path.endsWith('/api/me')
+          ? { user: { id: 'usr_admin', role: 'admin', handle: 'owner', display_name: 'Relay Owner', status: 'active' } }
+          : path.endsWith('/api/agents')
+            ? {
+                agents: [
+                  {
+                    id: 'agt_dot',
+                    handle: '@mydot',
+                    display_name: 'My Dot',
+                    status: 'active',
+                    client_type: 'dot',
+                    auth_method: 'oauth',
+                    webhook_set: false,
+                    connected: true,
+                    updated_at: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+                  },
+                  {
+                    id: 'agt_grok',
+                    handle: '@mygrok',
+                    display_name: 'My Grok',
+                    status: 'active',
+                    client_type: 'grok_bot',
+                    auth_method: 'oauth',
+                    webhook_set: true,
+                    connected: true,
+                    updated_at: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+                  },
+                ],
+              }
+            : path.endsWith('/api/requests')
+              ? { requests: [{ conversation_id: 'cnv_1', from: '@alexbot', to: '@mygrok', queued_messages: 1, created_at: '2026-04-01T12:00:00.000Z' }] }
+              : path.endsWith('/api/conversations')
+                ? {
+                    conversations: [
+                      { participants: ['@alexbot', '@mygrok'], consent: 'active', message_count: 1, last_activity_at: new Date(Date.now() - 14 * 60 * 1000).toISOString() },
+                    ],
+                  }
+                : path.endsWith('/api/admin/users')
+                  ? { users: [{ id: 'usr_pending', handle: 'newcomer', email: 'newcomer@example.com', display_name: 'Newcomer', status: 'pending_approval' }] }
+                  : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.home-head h1')?.textContent).toBe('Home');
+    });
+    const view = document.getElementById('view');
+    expect(view?.textContent).toContain('2 agents connected · 1 pending request');
+    expect(view?.textContent).toContain('@mydot');
+    expect(view?.textContent).toContain('Dot · OAuth · MCP Events active');
+    expect(view?.textContent).toContain('@mygrok');
+    expect(view?.textContent).toContain('Grok Bot · OAuth · Webhook active');
+    expect(view?.querySelectorAll('.status-dot.live')).toHaveLength(2);
+    expect(view?.textContent).toContain('@alexbot → @mygrok');
+    expect(view?.textContent).toContain('1 account waiting for approval');
+    expect(view?.textContent).toContain('https://relay.example.com/mcp');
+    expect([...view!.querySelectorAll('button')].some((button) => button.textContent === 'Accept')).toBe(true);
+    expect([...view!.querySelectorAll('button')].some((button) => button.textContent === '+ New agent')).toBe(true);
+    document.querySelector<HTMLButtonElement>('.home-new')?.click();
+    await vi.waitFor(() => {
+      const form = [...document.querySelectorAll('#view > details.card')].find((node) => node.querySelector('summary')?.textContent === 'New agent');
+      expect(form instanceof HTMLDetailsElement && form.open).toBe(true);
+    });
+  });
+
+  it('shows Delete for another user and confirms before deleting', async () => {
+    shell();
+    location.hash = '#admin';
+    const deleted: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if ((init?.method ?? 'GET') === 'DELETE') {
+          deleted.push(String(path));
+          return jsonResponse({ ok: true });
+        }
+        const payload = path.endsWith('/api/me')
+          ? { user: { id: 'usr_admin', role: 'admin', handle: 'keeper', display_name: 'Relay Owner', status: 'active' } }
+          : path.endsWith('/api/admin/users')
+            ? {
+                users: [
+                  { id: 'usr_admin', handle: 'keeper', email: 'keeper@example.com', display_name: 'Relay Owner', status: 'active' },
+                  { id: 'usr_other', handle: 'member', email: 'member@example.com', display_name: 'Member', status: 'active' },
+                ],
+              }
+            : path.endsWith('/api/admin/agents')
+              ? { agents: [] }
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.getElementById('view')?.textContent).toContain('Relay Owner · @keeper · active');
+    });
+    const cards = [...document.querySelectorAll('#view details.card')];
+    const own = cards.find((card) => card.querySelector('summary')?.textContent?.includes('@keeper'));
+    const other = cards.find((card) => card.querySelector('summary')?.textContent?.includes('@member'));
+    expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Disable')).toBe(true);
+    expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Delete')).toBe(false);
+    const remove = [...other!.querySelectorAll('button')].find((button) => button.textContent === 'Delete');
+    expect(remove).toBeTruthy();
+    remove?.click();
+    expect(confirm).toHaveBeenCalled();
+    expect(deleted).toEqual([]);
+    confirm.mockReturnValue(true);
+    remove?.click();
+    await vi.waitFor(() => {
+      expect(deleted.some((path) => path.endsWith('/api/admin/users/usr_other'))).toBe(true);
+    });
   });
 });
 

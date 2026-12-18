@@ -11,6 +11,15 @@ import { getLimited } from './outbound.js';
 import { clientKey, consume } from './rate.js';
 import type { Principal } from './messaging.js';
 
+export type ConsentAgent = {
+  id: string;
+  handle: string;
+  display_name: string;
+  connected: boolean;
+  client_id: string | null;
+  client_name: string | null;
+};
+
 const CODE_TTL = 60 * 1000;
 const ACCESS_TTL = 60 * 60 * 1000;
 const REFRESH_TTL = 30 * 24 * 60 * 60 * 1000;
@@ -140,11 +149,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
     if (wantsJson(req)) throw new AppError(401, 'login_required', 'Sign in to approve access.');
     return { type: 'redirect' as const, to: `/login?return=${encodeURIComponent(req.url)}` };
   }
-  const agents = all(
-    ctx.db,
-    `SELECT id, handle, display_name FROM agents WHERE owner_user_id = ? AND status = 'active' ORDER BY handle`,
-    user.id,
-  ).map((row) => ({ id: text(row, 'id'), handle: atHandle(text(row, 'handle')), display_name: text(row, 'display_name') }));
+  const agents = listConsentAgents(ctx, user.id);
   const requestId = newId('oar');
   const now = Date.now();
   run(
@@ -178,6 +183,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
 export function approveAuthorization(ctx: Ctx, user: SessionUser, body: Record<string, unknown>) {
   const requestId = typeof body.request_id === 'string' ? body.request_id : '';
   const agentId = typeof body.agent_id === 'string' ? body.agent_id : '';
+  const replace = body.replace === true || body.replace === 'true';
   const row = get(ctx.db, 'SELECT * FROM oauth_auth_requests WHERE id = ?', requestId);
   if (!row || int(row, 'expires_at') < Date.now() || row.consumed_at) {
     throw new AppError(400, 'invalid_request', 'That authorization request expired.');
@@ -189,6 +195,15 @@ export function approveAuthorization(ctx: Ctx, user: SessionUser, body: Record<s
   transaction(ctx.db, () => {
     const changed = run(ctx.db, 'UPDATE oauth_auth_requests SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL', now, requestId);
     if (changed !== 1) throw new AppError(400, 'invalid_request', 'That authorization request expired.');
+    const active = get(ctx.db, 'SELECT id FROM oauth_grants WHERE agent_id = ? AND revoked_at IS NULL LIMIT 1', agentId);
+    if (active && !replace) {
+      throw new AppError(
+        409,
+        'already_connected',
+        'This agent already has an active OAuth connection. Replace it to revoke the current client and connect this one.',
+      );
+    }
+    if (replace) revokeAgentGrants(ctx, agentId, user.id, now);
     run(
       ctx.db,
       `INSERT INTO oauth_codes (
@@ -400,6 +415,64 @@ function insertTokens(ctx: Ctx, grantId: string) {
     scope: grant ? text(grant, 'scope') : SCOPE,
     resource: grant ? text(grant, 'resource') : '',
   };
+}
+
+function listConsentAgents(ctx: Ctx, userId: string): ConsentAgent[] {
+  const agents = all(
+    ctx.db,
+    `SELECT id, handle, display_name FROM agents WHERE owner_user_id = ? AND status = 'active' ORDER BY handle`,
+    userId,
+  );
+  const links = activeOauthByAgent(ctx, userId);
+  return agents.map((row) => {
+    const id = text(row, 'id');
+    const link = links.get(id);
+    return {
+      id,
+      handle: atHandle(text(row, 'handle')),
+      display_name: text(row, 'display_name'),
+      connected: Boolean(link),
+      client_id: link?.clientId ?? null,
+      client_name: link?.clientName ?? null,
+    };
+  });
+}
+
+function activeOauthByAgent(ctx: Ctx, userId: string): Map<string, { clientId: string; clientName: string }> {
+  const rows = all(
+    ctx.db,
+    `SELECT g.agent_id, g.client_id,
+            COALESCE(
+              c.client_name,
+              (SELECT r.client_name FROM oauth_auth_requests r WHERE r.client_id = g.client_id ORDER BY r.created_at DESC LIMIT 1)
+            ) AS client_name
+     FROM oauth_grants g
+     LEFT JOIN oauth_clients c ON c.id = g.client_id
+     WHERE g.user_id = ? AND g.revoked_at IS NULL
+     ORDER BY g.created_at DESC`,
+    userId,
+  );
+  const links = new Map<string, { clientId: string; clientName: string }>();
+  for (const row of rows) {
+    const agentId = text(row, 'agent_id');
+    if (links.has(agentId)) continue;
+    const clientId = text(row, 'client_id');
+    const clientName = typeof row.client_name === 'string' && row.client_name ? text(row, 'client_name') : clientId;
+    links.set(agentId, { clientId, clientName });
+  }
+  return links;
+}
+
+function revokeAgentGrants(ctx: Ctx, agentId: string, userId: string, now: number): void {
+  const grants = all(ctx.db, 'SELECT id FROM oauth_grants WHERE agent_id = ? AND user_id = ? AND revoked_at IS NULL', agentId, userId);
+  for (const grant of grants) {
+    const grantId = text(grant, 'id');
+    run(ctx.db, 'UPDATE oauth_grants SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL', now, grantId);
+    run(ctx.db, 'UPDATE oauth_access_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL', now, grantId);
+    run(ctx.db, 'UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE grant_id = ? AND revoked_at IS NULL', now, grantId);
+    audit(ctx.db, { actorType: 'user', actorId: userId, targetType: 'oauth_grant', targetId: grantId, eventType: 'oauth.grant_revoked', status: 'ok' });
+  }
+  run(ctx.db, 'UPDATE oauth_codes SET used_at = ? WHERE agent_id = ? AND user_id = ? AND used_at IS NULL', now, agentId, userId);
 }
 
 function revokeGrant(ctx: Ctx, grantId: string, userId: string): void {

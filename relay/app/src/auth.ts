@@ -59,7 +59,7 @@ export async function registrationOptions(
     userID: Buffer.from(userId),
     userDisplayName: displayName,
     attestationType: 'none',
-    authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+    authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
   });
   cleanupChallenges(ctx);
   const challengeId = newId('wac');
@@ -101,10 +101,10 @@ export async function registrationVerify(
       expectedRPID: text(row, 'rp_id'),
       requireUserVerification: true,
     });
-  } catch {
-    throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  } catch (error) {
+    throw passkeyFailed(ctx, 'verification_error', error);
   }
-  if (!verified.verified) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  if (!verified.verified) throw passkeyFailed(ctx, 'verified_false');
   const info = verified.registrationInfo;
   const now = Date.now();
   let created: { role: 'admin' | 'user'; status: string };
@@ -204,7 +204,7 @@ export async function loginOptions(
   if (credentials.length === 0) throw new AppError(404, 'no_credential', 'No passkey is registered for this site.');
   const options = await generateAuthenticationOptions({
     rpID: rpId,
-    userVerification: 'preferred',
+    userVerification: 'required',
     allowCredentials: credentials.map((item) => ({
       id: text(item, 'credential_id'),
       transports: maybeText(item, 'transports')?.split(',').filter(Boolean),
@@ -235,17 +235,13 @@ export async function loginVerify(
   const row = takeChallenge(ctx, challengeId, 'login');
   if (!row) throw new AppError(400, 'challenge_expired', 'Sign-in expired. Start again.');
   const user = requireUserRow(ctx, text(row, 'user_id'));
-  if (user.status === 'pending_approval') {
-    throw new AppError(403, 'pending_approval', 'An admin still needs to approve this account.');
-  }
-  if (user.status !== 'active') throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
   const stored = get(
     ctx.db,
     'SELECT id, credential_id, public_key, counter, transports FROM webauthn_credentials WHERE user_id = ? AND credential_id = ?',
     user.id,
     credential.id,
   );
-  if (!stored) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  if (!stored) throw passkeyFailed(ctx, 'credential_not_found');
   let verified;
   try {
     verified = await verifyAuthenticationResponse({
@@ -261,10 +257,14 @@ export async function loginVerify(
         transports: maybeText(stored, 'transports')?.split(',').filter(Boolean),
       },
     });
-  } catch {
-    throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  } catch (error) {
+    throw passkeyFailed(ctx, 'verification_error', error);
   }
-  if (!verified.verified) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  if (!verified.verified) throw passkeyFailed(ctx, 'verified_false');
+  if (user.status === 'pending_approval') {
+    throw new AppError(403, 'pending_approval', 'An admin still needs to approve this account.');
+  }
+  if (user.status !== 'active') throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
   run(ctx.db, 'UPDATE webauthn_credentials SET counter = ? WHERE id = ?', verified.authenticationInfo.newCounter, text(stored, 'id'));
   const sessionToken = createSession(ctx, user.id);
   audit(ctx.db, {
@@ -292,7 +292,7 @@ export async function addPasskeyOptions(ctx: Ctx, req: FastifyRequest, user: Ses
       id: text(item, 'credential_id'),
       transports: maybeText(item, 'transports')?.split(',').filter(Boolean),
     })),
-    authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+    authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
   });
   const challengeId = newId('wac');
   run(
@@ -327,10 +327,10 @@ export async function addPasskeyVerify(
       expectedRPID: text(row, 'rp_id'),
       requireUserVerification: true,
     });
-  } catch {
-    throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  } catch (error) {
+    throw passkeyFailed(ctx, 'verification_error', error);
   }
-  if (!verified.verified) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  if (!verified.verified) throw passkeyFailed(ctx, 'verified_false');
   const info = verified.registrationInfo;
   run(
     ctx.db,
@@ -472,8 +472,25 @@ function findUserByAccount(ctx: Ctx, account: string): SessionUser | undefined {
 
 function requireUserRow(ctx: Ctx, id: string): SessionUser {
   const row = get(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
-  if (!row) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  if (!row) throw passkeyFailed(ctx, 'user_missing');
   return mapUser(row);
+}
+
+function passkeyFailed(ctx: Ctx, reason: string, error?: unknown): AppError {
+  const message = safePasskeyMessage(error);
+  ctx.log.warn(message ? { reason, message } : { reason }, 'passkey verification failed');
+  if (reason === 'credential_not_found') {
+    return new AppError(400, 'credential_not_found', 'That passkey is not registered for this account.');
+  }
+  return new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+}
+
+function safePasskeyMessage(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const message = error.message.replace(/\s+/g, ' ').trim();
+  if (!message || message.length > 180) return undefined;
+  if (/[A-Za-z0-9+/_-]{40,}/.test(message)) return undefined;
+  return message;
 }
 
 function mapUser(row: Record<string, import('node:sqlite').SQLOutputValue>): SessionUser {
