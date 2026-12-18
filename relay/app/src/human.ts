@@ -3,11 +3,14 @@ import {
   addPasskeyOptions,
   addPasskeyVerify,
   listPasskeys,
+  changePassword,
   loginOptions,
   loginVerify,
+  loginWithPassword,
   logout,
   needsAdmin,
   publicUser,
+  registerWithPassword,
   registrationOptions,
   registrationVerify,
   requireAdmin,
@@ -76,6 +79,33 @@ export function registerHuman(ctx: Ctx): void {
       const result = await loginVerify(ctx, body.challenge_id, credential as never);
       setSessionCookie(reply, req, ctx.config, result.sessionToken);
       return { user: publicUser(result.user) };
+    });
+    app.post('/api/auth/register/password', async (req, reply) => {
+      const body = bodyOf(req);
+      const result = await registerWithPassword(ctx, req, {
+        handle: strField(body, 'handle') ?? '',
+        email: strField(body, 'email') ?? '',
+        displayName: strField(body, 'display_name') ?? '',
+        password: strField(body, 'password') ?? '',
+      });
+      if (result.sessionToken) setSessionCookie(reply, req, ctx.config, result.sessionToken);
+      return { user: publicUser(result.user), pending_approval: result.user.status === 'pending_approval' };
+    });
+    app.post('/api/auth/login/password', async (req, reply) => {
+      const body = bodyOf(req);
+      const result = await loginWithPassword(ctx, req, strField(body, 'account') ?? '', strField(body, 'password') ?? '');
+      setSessionCookie(reply, req, ctx.config, result.sessionToken);
+      return { user: publicUser(result.user) };
+    });
+    app.post('/api/auth/password', async (req) => {
+      const user = requireUser(ctx, req);
+      const body = bodyOf(req);
+      await changePassword(ctx, req, user, {
+        currentPassword: strField(body, 'current_password'),
+        newPassword: strField(body, 'new_password') ?? '',
+        confirmPassword: strField(body, 'confirm_password') ?? '',
+      });
+      return { ok: true };
     });
     app.post('/api/auth/logout', async (req, reply) => {
       logout(ctx, req);
@@ -183,6 +213,14 @@ export function registerHuman(ctx: Ctx): void {
       setUserStatus(ctx, requireAdmin(ctx, req), param(req, 'id'), 'active', 'user.enabled');
       return { ok: true };
     });
+    app.post('/api/admin/users/:id/promote', async (req) => {
+      setUserRole(ctx, requireAdmin(ctx, req), param(req, 'id'), 'admin');
+      return { ok: true };
+    });
+    app.post('/api/admin/users/:id/demote', async (req) => {
+      setUserRole(ctx, requireAdmin(ctx, req), param(req, 'id'), 'user');
+      return { ok: true };
+    });
     app.delete('/api/admin/users/:id', async (req) => {
       deleteUser(ctx, requireAdmin(ctx, req), param(req, 'id'));
       return { ok: true };
@@ -239,6 +277,42 @@ function listUsers(ctx: Ctx) {
     status: text(row, 'status'),
     created_at: iso(int(row, 'created_at')),
   }));
+}
+
+function setUserRole(ctx: Ctx, admin: { id: string }, userId: string, role: 'admin' | 'user') {
+  const row = get(ctx.db, 'SELECT id, role, status FROM users WHERE id = ?', userId);
+  if (!row) throw new AppError(404, 'not_found', 'User not found.');
+  const current = text(row, 'role') === 'admin' ? 'admin' : 'user';
+  if (role === 'admin') {
+    if (current === 'admin') throw new AppError(409, 'already_admin', 'This account is already an admin.');
+    run(ctx.db, 'UPDATE users SET role = ?, updated_at = ? WHERE id = ?', 'admin', Date.now(), userId);
+    audit(ctx.db, {
+      actorType: 'user',
+      actorId: admin.id,
+      targetType: 'user',
+      targetId: userId,
+      eventType: 'user.promoted',
+      status: 'ok',
+      meta: { role: 'admin' },
+    });
+    return;
+  }
+  if (current !== 'admin') throw new AppError(409, 'not_admin', 'This account is not an admin.');
+  if (text(row, 'status') === 'active') {
+    const others = get(ctx.db, `SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active' AND id != ?`, userId);
+    if (!others || Number(others.n) === 0) throw new AppError(409, 'last_admin', 'The last admin cannot be demoted.');
+  }
+  if (admin.id === userId) throw new AppError(403, 'self_demote', 'You cannot remove your own admin role.');
+  run(ctx.db, 'UPDATE users SET role = ?, updated_at = ? WHERE id = ?', 'user', Date.now(), userId);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: admin.id,
+    targetType: 'user',
+    targetId: userId,
+    eventType: 'user.demoted',
+    status: 'ok',
+    meta: { role: 'user' },
+  });
 }
 
 function setUserStatus(ctx: Ctx, admin: { id: string }, userId: string, status: 'active' | 'rejected' | 'disabled', eventType: string) {

@@ -12,6 +12,13 @@ import { all, blob, get, int, maybeText, run, text, transaction } from './db.js'
 import { AppError } from './errors.js';
 import { iso, newId, newToken, sha256Hex } from './ids.js';
 import { resolveWebAuthn } from './origin.js';
+import {
+  hashPassword,
+  MAX_LOGIN_PASSWORD_LENGTH,
+  MAX_NEW_PASSWORD_LENGTH,
+  MIN_NEW_PASSWORD_LENGTH,
+  verifyPassword,
+} from './password.js';
 import { clientKey, consume } from './rate.js';
 import { normalizeDisplayName, normalizeEmail, normalizeHandle } from './validate.js';
 
@@ -22,6 +29,8 @@ export type SessionUser = {
   displayName: string;
   role: 'admin' | 'user';
   status: string;
+  hasPassword: boolean;
+  mustChangePassword: boolean;
 };
 
 const CHALLENGE_TTL = 5 * 60 * 1000;
@@ -167,6 +176,8 @@ export async function registrationVerify(
     displayName: payload.displayName,
     role: created.role,
     status: created.status,
+    hasPassword: false,
+    mustChangePassword: false,
   };
   if (created.status !== 'active') return { user };
   const sessionToken = createSession(ctx, user.id);
@@ -278,6 +289,156 @@ export async function loginVerify(
   return { user, sessionToken };
 }
 
+export async function registerWithPassword(
+  ctx: Ctx,
+  req: FastifyRequest,
+  input: { handle: string; email: string; displayName: string; password: string },
+): Promise<{ user: SessionUser; sessionToken?: string }> {
+  if (!consume(ctx, `register:${clientKey(req.ip)}`, ctx.config.limits.registerPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many registration attempts.');
+  }
+  const handle = normalizeHandle(input.handle);
+  const email = normalizeEmail(input.email);
+  const displayName = normalizeDisplayName(input.displayName);
+  if (!handle || !email || !displayName) throw new AppError(400, 'invalid_account', 'Username, email, or display name is invalid.');
+  assertNewPassword(input.password);
+  if (get(ctx.db, 'SELECT id FROM users WHERE handle = ?', handle)) throw new AppError(409, 'handle_taken', 'That username is already registered.');
+  if (get(ctx.db, 'SELECT id FROM users WHERE email = ?', email)) throw new AppError(409, 'email_taken', 'That email is already registered.');
+  const passwordHash = await hashPassword(input.password);
+  const userId = newId('usr');
+  const now = Date.now();
+  let created: { role: 'admin' | 'user'; status: string };
+  try {
+    created = transaction(ctx.db, () => {
+      const count = get(ctx.db, 'SELECT COUNT(*) AS n FROM users');
+      const first = !count || Number(count.n) === 0;
+      const role = first ? 'admin' : 'user';
+      const status = first ? 'active' : 'pending_approval';
+      run(
+        ctx.db,
+        `INSERT INTO users (
+          id, handle, email, display_name, role, status, password_hash, must_change_password, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+        userId,
+        handle,
+        email,
+        displayName,
+        role,
+        status,
+        passwordHash,
+        now,
+        now,
+      );
+      audit(ctx.db, {
+        actorType: 'user',
+        actorId: userId,
+        targetType: 'user',
+        targetId: userId,
+        eventType: 'user.registered',
+        status,
+        meta: { role },
+      });
+      return { role, status };
+    });
+  } catch (error) {
+    if (String(error).includes('UNIQUE')) {
+      throw new AppError(409, 'handle_taken', 'That username or email is already registered.');
+    }
+    throw error;
+  }
+  const user: SessionUser = {
+    id: userId,
+    handle,
+    email,
+    displayName,
+    role: created.role,
+    status: created.status,
+    hasPassword: true,
+    mustChangePassword: false,
+  };
+  if (created.status !== 'active') return { user };
+  const sessionToken = createSession(ctx, user.id);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'session.created',
+    status: 'ok',
+  });
+  return { user, sessionToken };
+}
+
+export async function loginWithPassword(
+  ctx: Ctx,
+  req: FastifyRequest,
+  account: string,
+  password: string,
+): Promise<{ user: SessionUser; sessionToken: string }> {
+  if (!consume(ctx, `login:${clientKey(req.ip)}`, ctx.config.limits.loginPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many sign-in attempts.');
+  }
+  const user = findUserByAccount(ctx, account);
+  if (user && (user.status === 'disabled' || user.status === 'rejected')) {
+    throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
+  }
+  const stored = user ? passwordHashFor(ctx, user.id) : null;
+  const hash = stored ?? (await dummyPasswordHash());
+  const matches = password.length <= MAX_LOGIN_PASSWORD_LENGTH && (await verifyPassword(password, hash));
+  if (!user || !stored || !matches) throw invalidCredentials();
+  if (user.status === 'pending_approval') {
+    throw new AppError(403, 'pending_approval', 'An admin still needs to approve this account.');
+  }
+  if (user.status !== 'active') throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
+  const sessionToken = createSession(ctx, user.id);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'session.created',
+    status: 'ok',
+  });
+  return { user, sessionToken };
+}
+
+export async function changePassword(
+  ctx: Ctx,
+  req: FastifyRequest,
+  user: SessionUser,
+  input: { currentPassword?: string; newPassword: string; confirmPassword: string },
+): Promise<void> {
+  if (!consume(ctx, `password:${clientKey(req.ip)}`, ctx.config.limits.loginPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many password attempts.');
+  }
+  if (input.newPassword !== input.confirmPassword) {
+    throw new AppError(400, 'password_mismatch', 'New password and confirmation do not match.');
+  }
+  assertNewPassword(input.newPassword);
+  const stored = passwordHashFor(ctx, user.id);
+  if (stored) {
+    const current = input.currentPassword ?? '';
+    const matches = current.length <= MAX_LOGIN_PASSWORD_LENGTH && (await verifyPassword(current, stored));
+    if (!matches) throw new AppError(401, 'invalid_credentials', 'Current password is incorrect.');
+  }
+  const passwordHash = await hashPassword(input.newPassword);
+  run(
+    ctx.db,
+    'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?',
+    passwordHash,
+    Date.now(),
+    user.id,
+  );
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'password.changed',
+    status: 'ok',
+  });
+}
+
 export async function addPasskeyOptions(ctx: Ctx, req: FastifyRequest, user: SessionUser) {
   const { origin, rpId } = resolveWebAuthn(req, ctx.config);
   const existing = all(ctx.db, 'SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ?', user.id);
@@ -363,7 +524,8 @@ export function readUser(ctx: Ctx, req: FastifyRequest): SessionUser | undefined
   if (typeof token !== 'string' || !token.startsWith('rly_s_')) return undefined;
   const row = get(
     ctx.db,
-    `SELECT u.id, u.handle, u.email, u.display_name, u.role, u.status, s.id AS session_id, s.expires_at
+    `SELECT u.id, u.handle, u.email, u.display_name, u.role, u.status, u.password_hash, u.must_change_password,
+            s.id AS session_id, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
     sha256Hex(token),
   );
@@ -372,14 +534,7 @@ export function readUser(ctx: Ctx, req: FastifyRequest): SessionUser | undefined
     run(ctx.db, 'DELETE FROM sessions WHERE id = ?', text(row, 'session_id'));
     return undefined;
   }
-  return {
-    id: text(row, 'id'),
-    handle: text(row, 'handle'),
-    email: text(row, 'email'),
-    displayName: text(row, 'display_name'),
-    role: text(row, 'role') === 'admin' ? 'admin' : 'user',
-    status: text(row, 'status'),
-  };
+  return mapUser(row);
 }
 
 export function requireUser(ctx: Ctx, req: FastifyRequest): SessionUser {
@@ -418,6 +573,8 @@ export function publicUser(user: SessionUser) {
     display_name: user.displayName,
     role: user.role,
     status: user.status,
+    has_password: user.hasPassword,
+    must_change_password: user.mustChangePassword,
   };
 }
 
@@ -501,5 +658,33 @@ function mapUser(row: Record<string, import('node:sqlite').SQLOutputValue>): Ses
     displayName: text(row, 'display_name'),
     role: text(row, 'role') === 'admin' ? 'admin' : 'user',
     status: text(row, 'status'),
+    hasPassword: maybeText(row, 'password_hash') !== null,
+    mustChangePassword: int(row, 'must_change_password') === 1,
   };
+}
+
+function passwordHashFor(ctx: Ctx, userId: string): string | null {
+  const row = get(ctx.db, 'SELECT password_hash FROM users WHERE id = ?', userId);
+  if (!row) return null;
+  return maybeText(row, 'password_hash');
+}
+
+let dummyPasswordHashPromise: Promise<string> | undefined;
+
+function dummyPasswordHash(): Promise<string> {
+  dummyPasswordHashPromise ??= hashPassword('relay-dummy-password');
+  return dummyPasswordHashPromise;
+}
+
+function invalidCredentials(): AppError {
+  return new AppError(401, 'invalid_credentials', 'Username or password is incorrect.');
+}
+
+function assertNewPassword(password: string): void {
+  if (password.length < MIN_NEW_PASSWORD_LENGTH) {
+    throw new AppError(400, 'password_too_short', 'Password must be at least 8 characters.');
+  }
+  if (password.length > MAX_NEW_PASSWORD_LENGTH) {
+    throw new AppError(400, 'password_too_long', 'Password must be at most 200 characters.');
+  }
 }

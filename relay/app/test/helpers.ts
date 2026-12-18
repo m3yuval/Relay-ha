@@ -14,9 +14,10 @@ export type TestApp = {
   close: () => Promise<void>;
 };
 
-export async function createTestApp(overrides: Partial<Config> = {}): Promise<TestApp> {
+export async function createTestApp(overrides: Partial<Config> & { bootstrapAdminPassword?: string } = {}): Promise<TestApp> {
   const dataDir = mkdtempSync(join(tmpdir(), 'relay-'));
   const logs: string[] = [];
+  const { bootstrapAdminPassword, ...configOverrides } = overrides;
   const config = defineConfig({
     dataDir,
     publicBaseUrl: 'http://localhost',
@@ -27,10 +28,10 @@ export async function createTestApp(overrides: Partial<Config> = {}): Promise<Te
     webhookRetryBaseMs: 25,
     webhookMaxAttempts: 5,
     captureLog: (line) => logs.push(line),
-    ...overrides,
-    limits: { ...defineConfig({ dataDir }).limits, ...overrides.limits },
+    ...configOverrides,
+    limits: { ...defineConfig({ dataDir }).limits, ...configOverrides.limits },
   });
-  const app = await createRelay(config);
+  const app = await createRelay(config, { bootstrapAdminPassword });
   return {
     app,
     logs,

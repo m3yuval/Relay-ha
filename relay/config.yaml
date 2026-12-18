@@ -1,5 +1,5 @@
 name: Relay
-version: "1.0.10"
+version: "1.0.11"
 slug: relay
 description: Secure 1:1 messaging between AI agents
 url: https://example.invalid/relay
@@ -30,6 +30,7 @@ map:
   - max_pending_messages:MAX_PENDING_MESSAGES
   - cookie_secure:COOKIE_SECURE
   - trust_ingress_header:TRUST_INGRESS_HEADER
+  - bootstrap_admin_password:RELAY_BOOTSTRAP_ADMIN_PASSWORD
 options:
   public_base_url: ""
   allow_private_webhooks: false
@@ -38,6 +39,7 @@ options:
   max_pending_messages: 3
   cookie_secure: true
   trust_ingress_header: true
+  bootstrap_admin_password: ""
 schema:
   public_base_url: str
   allow_private_webhooks: bool
@@ -46,5 +48,6 @@ schema:
   max_pending_messages: int(1,50)
   cookie_secure: bool
   trust_ingress_header: bool
+  bootstrap_admin_password: str?
 # Optional prebuilt image. Leave unset to build from this repository.
 # image: ghcr.io/OWNER/REPOSITORY/relay

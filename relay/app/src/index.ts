@@ -2,7 +2,8 @@ import { createRelay } from './app.js';
 import { loadConfig } from './config.js';
 
 const config = loadConfig();
-const app = await createRelay(config);
+const bootstrapAdminPassword = process.env.RELAY_BOOTSTRAP_ADMIN_PASSWORD ?? '';
+const app = await createRelay(config, { bootstrapAdminPassword });
 let closing = false;
 
 async function shutdown(): Promise<void> {

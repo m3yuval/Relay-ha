@@ -368,6 +368,12 @@ export function migrate(db: DB): void {
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 3, Date.now());
     });
   }
+  if (schemaVersion(db) < 4) {
+    transaction(db, () => {
+      ensurePasswordColumns(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 4, Date.now());
+    });
+  }
 }
 
 function schemaVersion(db: DB): number {
@@ -405,6 +411,17 @@ function ensureAgentKindColumns(db: DB): void {
       WHERE g.agent_id = agents.id AND g.revoked_at IS NULL
     )
   `);
+}
+
+function ensurePasswordColumns(db: DB): void {
+  if (!tableExists(db, 'users')) return;
+  const names = new Set(all(db, 'PRAGMA table_info(users)').map((column) => String(column.name)));
+  if (!names.has('password_hash')) {
+    db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
+  }
+  if (!names.has('must_change_password')) {
+    db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+  }
 }
 
 function tableExists(db: DB, name: string): boolean {

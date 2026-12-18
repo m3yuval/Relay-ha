@@ -17,6 +17,8 @@ RUN npm run build \
   && rm -rf src scripts tsconfig.json
 
 COPY app/src/ui/logo.png app/src/ui/favicon.png ./dist/ui/
+COPY run.sh /run.sh
+RUN chmod +x /run.sh
 
 ENV NODE_ENV=production \
   DATA_DIR=/data \
@@ -30,4 +32,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:8787/healthz').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "dist/index.js"]
+CMD ["/run.sh"]

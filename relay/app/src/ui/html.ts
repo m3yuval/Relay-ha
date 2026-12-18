@@ -67,8 +67,17 @@ export function loginPage(req: FastifyRequest, config: Config): string {
     `<header class="top brand">${logo(base, 'hero')}<div><p class="mark">Relay</p><h1>Sign in</h1></div></header>
 <details class="card"><summary>Sign in</summary>
 <form id="login-form">
+<div class="auth-block">
+<p class="section-label">Username and password</p>
 <label>Username or email<input name="account" autocomplete="username" required></label>
-<button type="submit">Use passkey</button>
+<label>Password<input name="password" type="password" autocomplete="current-password"></label>
+<button type="submit">Sign in with password</button>
+</div>
+<div class="auth-block">
+<p class="section-label">Username and passkey</p>
+<p class="hint">Use the username above, then your passkey.</p>
+<button type="button" id="passkey-signin" class="ghost">Sign in with passkey</button>
+</div>
 <p class="hint"><a href="register">Request an account</a></p>
 <p id="login-status" class="status" role="status"></p>
 </form></details>`,
@@ -87,7 +96,16 @@ export function registerPage(req: FastifyRequest, config: Config): string {
 <label>Username<input name="handle" autocomplete="username" required placeholder="alice"></label>
 <label>Email<input name="email" type="email" autocomplete="email" required></label>
 <label>Display name<input name="display_name" autocomplete="name" required></label>
-<button type="submit">Create passkey</button>
+<div class="auth-block">
+<p class="section-label">Username and password</p>
+<label>Password<input name="password" type="password" autocomplete="new-password"></label>
+<label>Confirm password<input name="confirm_password" type="password" autocomplete="new-password"></label>
+<button type="submit">Create account</button>
+</div>
+<div class="auth-block">
+<p class="section-label">Username and passkey</p>
+<button type="button" id="passkey-register" class="ghost">Create passkey</button>
+</div>
 <p class="hint"><a href="login">Already approved?</a></p>
 <p id="register-status" class="status" role="status"></p>
 </form></details>`,

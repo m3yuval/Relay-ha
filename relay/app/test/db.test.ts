@@ -37,9 +37,9 @@ describe('webhook_auth_mode migration', () => {
     expect(String(authMethod?.type).toUpperCase()).toBe('TEXT');
     expect(Number(authMethod?.notnull)).toBe(1);
     expect(String(authMethod?.dflt_value ?? '')).toContain('oauth');
-    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(3);
+    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(4);
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4]);
     db.close();
   });
 
@@ -73,7 +73,7 @@ describe('webhook_auth_mode migration', () => {
       auth_method: 'oauth',
     });
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4]);
     db.close();
   });
 
@@ -93,7 +93,7 @@ describe('webhook_auth_mode migration', () => {
     `);
     expect(() => migrate(db)).not.toThrow();
     expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_ready')?.webhook_auth_mode).toBe('signature');
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4]);
     db.close();
   });
 });
@@ -152,7 +152,7 @@ describe('client_type and auth_method migration', () => {
     db.exec(`UPDATE agents SET auth_method = 'oauth' WHERE id = 'agt_token'`);
     migrate(db);
     expect(kind('agt_token')).toMatchObject({ auth_method: 'oauth' });
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4]);
     db.close();
   });
 
@@ -187,6 +187,52 @@ describe('client_type and auth_method migration', () => {
       client_type: 'other',
       auth_method: 'oauth',
     });
+    db.close();
+  });
+});
+
+describe('password columns migration', () => {
+  it('adds nullable password_hash and must_change_password on a fresh database', () => {
+    const db = tempDb();
+    migrate(db);
+    const columns = all(db, 'PRAGMA table_info(users)');
+    const password = columns.find((column) => column.name === 'password_hash');
+    const mustChange = columns.find((column) => column.name === 'must_change_password');
+    expect(String(password?.type).toUpperCase()).toBe('TEXT');
+    expect(Number(password?.notnull)).toBe(0);
+    expect(String(mustChange?.type).toUpperCase()).toBe('INTEGER');
+    expect(Number(mustChange?.notnull)).toBe(1);
+    expect(String(mustChange?.dflt_value ?? '')).toContain('0');
+    db.close();
+  });
+
+  it('adds the columns to an existing database without touching passkey accounts', () => {
+    const db = tempDb();
+    db.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at INTEGER NOT NULL
+      );
+      INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1), (2, 2), (3, 3);
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        handle TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      INSERT INTO users (id, handle, email, display_name, role, status, created_at, updated_at)
+      VALUES ('usr_alice', 'alice', 'alice@example.com', 'Alice', 'admin', 'active', 1, 1);
+    `);
+    migrate(db);
+    const row = get(db, 'SELECT handle, role, password_hash, must_change_password FROM users WHERE id = ?', 'usr_alice');
+    expect(row).toMatchObject({ handle: 'alice', role: 'admin', password_hash: null, must_change_password: 0 });
+    migrate(db);
+    expect(get(db, 'SELECT password_hash FROM users WHERE id = ?', 'usr_alice')?.password_hash).toBeNull();
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4]);
     db.close();
   });
 });

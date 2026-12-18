@@ -807,3 +807,127 @@ describe('onboarding guide', () => {
     expect(document.querySelector('[data-onboard="grok"]')?.getAttribute('aria-pressed')).toBe('false');
   });
 });
+
+describe('role and password controls', () => {
+  it('sends password and passkey sign-in through the same return path', () => {
+    const body = source.slice(source.indexOf('async function loginWithPassword'), source.indexOf('function field('));
+    expect(body.match(/location\.href = signedInPath\(\)/g)).toHaveLength(2);
+    expect(source).toContain("next.startsWith('/oauth/')");
+  });
+
+  it('shows Make admin for a user and hides Remove admin on the signed-in admin', async () => {
+    shell();
+    location.hash = '#admin';
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if ((init?.method ?? 'GET') !== 'GET') calls.push(`${init?.method ?? 'GET'} ${path}`);
+        const payload = path.endsWith('/api/me')
+          ? { user: { id: 'usr_admin', role: 'admin', handle: 'alice', display_name: 'Alice', status: 'active' } }
+          : path.endsWith('/api/admin/users')
+            ? {
+                users: [
+                  { id: 'usr_admin', handle: 'alice', email: 'alice@example.com', display_name: 'Alice', role: 'admin', status: 'active' },
+                  { id: 'usr_bob', handle: 'bob', email: 'bob@example.com', display_name: 'Bob', role: 'user', status: 'active' },
+                  { id: 'usr_cara', handle: 'cara', email: 'cara@example.com', display_name: 'Cara', role: 'admin', status: 'active' },
+                ],
+              }
+            : path.endsWith('/api/admin/agents')
+              ? { agents: [] }
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[aria-label="Users"]')?.textContent).toContain('Bob');
+    });
+    const cards = [...document.querySelectorAll('[aria-label="Users"] details')];
+    for (const card of cards) expect(card instanceof HTMLDetailsElement && card.open).toBe(false);
+    const own = cards.find((card) => card.textContent?.includes('Alice'));
+    const bob = cards.find((card) => card.textContent?.includes('Bob'));
+    const cara = cards.find((card) => card.textContent?.includes('Cara'));
+    expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Remove admin')).toBe(false);
+    expect([...own!.querySelectorAll('button')].some((button) => button.textContent === 'Make admin')).toBe(false);
+    const promote = [...bob!.querySelectorAll('button')].find((button) => button.textContent === 'Make admin');
+    const demote = [...cara!.querySelectorAll('button')].find((button) => button.textContent === 'Remove admin');
+    expect(promote).toBeTruthy();
+    expect(demote).toBeTruthy();
+    promote?.click();
+    expect(confirm).toHaveBeenCalledWith('Make this account an admin?');
+    expect(calls).toEqual([]);
+    confirm.mockReturnValue(true);
+    promote?.click();
+    await vi.waitFor(() => {
+      expect(calls.some((call) => call.includes('/api/admin/users/usr_bob/promote'))).toBe(true);
+    });
+  });
+
+  it('shows set password and change password on Profile', async () => {
+    shell();
+    location.hash = '#profile';
+    let hasPassword = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({
+          user: { handle: 'alice', display_name: 'Alice', role: 'admin', status: 'active', has_password: hasPassword, must_change_password: false },
+          passkeys: [],
+        }),
+      ),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.getElementById('view')?.textContent).toContain('Set a password');
+    });
+    expect(document.getElementById('view')?.textContent).toContain('New password');
+    expect(document.getElementById('view')?.textContent).toContain('Confirm new password');
+    expect(document.getElementById('view')?.textContent).not.toContain('Current password');
+    const setCard = [...document.querySelectorAll('#view details')].find((card) => card.querySelector('summary')?.textContent === 'Set a password');
+    expect(setCard instanceof HTMLDetailsElement && setCard.open).toBe(false);
+    hasPassword = true;
+    document.querySelector<HTMLButtonElement>('[data-view="profile"]')?.click();
+    await vi.waitFor(() => {
+      expect(document.getElementById('view')?.textContent).toContain('Change password');
+    });
+    expect(document.getElementById('view')?.textContent).toContain('Current password');
+    expect(document.getElementById('view')?.textContent).toContain('Confirm new password');
+  });
+
+  it('links a temporary password notice to Profile', async () => {
+    shell();
+    location.hash = '#home';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        if (path.endsWith('/api/me')) {
+          return jsonResponse({
+            user: { handle: 'alice', display_name: 'Alice', role: 'user', status: 'active', must_change_password: true, has_password: true },
+          });
+        }
+        if (path.endsWith('/api/auth/passkeys')) return jsonResponse({ passkeys: [] });
+        if (path.endsWith('/api/agents')) return jsonResponse({ agents: [] });
+        if (path.endsWith('/api/requests')) return jsonResponse({ requests: [] });
+        if (path.endsWith('/api/conversations')) return jsonResponse({ conversations: [] });
+        return jsonResponse({});
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('.password-notice')?.textContent).toContain('temporary password');
+    });
+    const link = document.querySelector<HTMLAnchorElement>('.password-notice a');
+    expect(link?.textContent).toBe('Change it in Profile');
+    expect(link?.getAttribute('href')).toBe('#profile');
+    link?.click();
+    await vi.waitFor(() => {
+      expect(document.querySelector('#view .password-notice')?.textContent).toContain('temporary password');
+      expect(document.getElementById('view')?.textContent).toContain('Change password');
+    });
+  });
+});
