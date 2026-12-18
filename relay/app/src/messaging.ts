@@ -358,6 +358,44 @@ export function declineRequest(ctx: Ctx, principal: Principal, ref: { handle?: s
   return decide(ctx, principal, ref, 'declined');
 }
 
+export function listOwnedRequests(ctx: Ctx, ownerUserId: string) {
+  const rows = all(
+    ctx.db,
+    `SELECT ct.conversation_id, ct.created_at, req.handle AS from_handle, rec.handle AS to_handle,
+            (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = ct.conversation_id AND m.pre_accept = 1 AND m.status != 'rejected') AS queued
+     FROM contacts ct
+     JOIN agents req ON req.id = ct.requester_agent_id
+     JOIN agents rec ON rec.id = ct.recipient_agent_id
+     WHERE rec.owner_user_id = ? AND ct.status = 'pending'
+     ORDER BY ct.created_at ASC`,
+    ownerUserId,
+  );
+  return rows.map((row) => ({
+    conversation_id: text(row, 'conversation_id'),
+    from: atHandle(text(row, 'from_handle')),
+    to: atHandle(text(row, 'to_handle')),
+    created_at: iso(int(row, 'created_at')),
+    queued_messages: Number(row.queued),
+  }));
+}
+
+export function decideOwnedRequest(ctx: Ctx, ownerUserId: string, conversationId: string, next: 'active' | 'declined') {
+  const contact = get(ctx.db, 'SELECT recipient_agent_id FROM contacts WHERE conversation_id = ?', conversationId);
+  if (!contact) throw new AppError(404, 'not_found', 'No pending request matches that agent.');
+  const agent = get(ctx.db, 'SELECT id, handle, owner_user_id FROM agents WHERE id = ?', text(contact, 'recipient_agent_id'));
+  if (!agent) throw new AppError(404, 'not_found', 'No pending request matches that agent.');
+  if (text(agent, 'owner_user_id') !== ownerUserId) {
+    throw new AppError(403, 'forbidden', 'That request is for another account.');
+  }
+  const principal: Principal = {
+    agentId: text(agent, 'id'),
+    handle: text(agent, 'handle'),
+    ownerUserId,
+    method: 'bearer',
+  };
+  return next === 'active' ? acceptRequest(ctx, principal, { conversationId }) : declineRequest(ctx, principal, { conversationId });
+}
+
 export function blockAgent(ctx: Ctx, principal: Principal, handleRaw: string) {
   const peer = requirePeer(ctx, handleRaw);
   if (peer.id === principal.agentId) throw new AppError(400, 'invalid_target', 'An agent cannot block itself.');

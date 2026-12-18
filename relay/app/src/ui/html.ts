@@ -73,6 +73,7 @@ export function appPage(req: FastifyRequest, config: Config): string {
 <nav class="tabs" aria-label="Sections">
 <button type="button" data-view="agents">Agents</button>
 <button type="button" data-view="conversations">Conversations</button>
+<button type="button" data-view="profile">Profile</button>
 <button type="button" data-view="admin" hidden>Admin</button>
 <button type="button" data-view="audit" hidden>Audit</button>
 </nav>

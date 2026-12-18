@@ -10,7 +10,7 @@ import { audit } from './audit.js';
 import type { Ctx } from './context.js';
 import { all, blob, get, int, maybeText, run, text, transaction } from './db.js';
 import { AppError } from './errors.js';
-import { newId, newToken, sha256Hex } from './ids.js';
+import { iso, newId, newToken, sha256Hex } from './ids.js';
 import { resolveWebAuthn } from './origin.js';
 import { clientKey, consume } from './rate.js';
 import { normalizeDisplayName, normalizeEmail, normalizeHandle } from './validate.js';
@@ -419,6 +419,19 @@ export function publicUser(user: SessionUser) {
     role: user.role,
     status: user.status,
   };
+}
+
+export function listPasskeys(ctx: Ctx, userId: string) {
+  return all(
+    ctx.db,
+    `SELECT id, device_type, backed_up, created_at FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at`,
+    userId,
+  ).map((row) => ({
+    id: text(row, 'id'),
+    device_type: maybeText(row, 'device_type'),
+    backed_up: int(row, 'backed_up') === 1,
+    created_at: iso(int(row, 'created_at')),
+  }));
 }
 
 function createSession(ctx: Ctx, userId: string): string {

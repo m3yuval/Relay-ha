@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   addPasskeyOptions,
   addPasskeyVerify,
+  listPasskeys,
   loginOptions,
   loginVerify,
   logout,
@@ -23,14 +24,15 @@ import {
   setAdminAgentStatus,
   setWebhook,
   testWebhook,
+  type AgentRow,
 } from './agents.js';
 import { audit } from './audit.js';
 import type { Ctx } from './context.js';
 import { all, get, int, run, text } from './db.js';
 import { AppError } from './errors.js';
 import { iso } from './ids.js';
-import { blockAgent, listConversationMetadata, unblockAgent } from './messaging.js';
-import { header, setSessionCookie, clearSessionCookie } from './origin.js';
+import { blockAgent, decideOwnedRequest, listConversationMetadata, listOwnedRequests, unblockAgent } from './messaging.js';
+import { clearSessionCookie, header, originAllowed, setSessionCookie } from './origin.js';
 import { listGrants, revokeOwnedGrant } from './oauth.js';
 import { asObject, boolField, clampLimit, strField } from './validate.js';
 
@@ -94,6 +96,7 @@ export function registerHuman(ctx: Ctx): void {
     });
 
     app.get('/api/me', async (req) => ({ user: publicUser(requireUser(ctx, req)) }));
+    app.get('/api/auth/passkeys', async (req) => ({ passkeys: listPasskeys(ctx, requireUser(ctx, req).id) }));
     app.get('/api/agents', async (req) => ({ agents: listOwnedAgents(ctx, requireUser(ctx, req).id).map(publicOwned) }));
     app.post('/api/agents', async (req) => {
       const user = requireUser(ctx, req);
@@ -102,6 +105,8 @@ export function registerHuman(ctx: Ctx): void {
         handle: strField(body, 'handle') ?? '',
         displayName: strField(body, 'display_name') ?? '',
         discoverable: boolField(body, 'discoverable') !== false,
+        clientType: body.client_type,
+        authMethod: body.auth_method,
       });
       return { agent: publicOwned(agent) };
     });
@@ -138,6 +143,19 @@ export function registerHuman(ctx: Ctx): void {
     app.get('/api/conversations', async (req) => ({
       conversations: listConversationMetadata(ctx, requireUser(ctx, req).id),
     }));
+    app.get('/api/requests', async (req) => ({
+      requests: listOwnedRequests(ctx, requireUser(ctx, req).id),
+    }));
+    app.post('/api/requests/:id/accept', async (req) => {
+      const user = requireUser(ctx, req);
+      assertBrowserOrigin(ctx, req);
+      return decideOwnedRequest(ctx, user.id, param(req, 'id'), 'active');
+    });
+    app.post('/api/requests/:id/decline', async (req) => {
+      const user = requireUser(ctx, req);
+      assertBrowserOrigin(ctx, req);
+      return decideOwnedRequest(ctx, user.id, param(req, 'id'), 'declined');
+    });
     app.get('/api/oauth/grants', async (req) => ({ grants: listGrants(ctx, requireUser(ctx, req).id) }));
     app.post('/api/oauth/grants/:id/revoke', async (req) => {
       revokeOwnedGrant(ctx, requireUser(ctx, req), param(req, 'id'));
@@ -187,14 +205,23 @@ export function registerHuman(ctx: Ctx): void {
   });
 }
 
-function publicOwned(agent: { id: string; handle: string; displayName: string; discoverable: boolean; status: string }) {
+function publicOwned(agent: AgentRow) {
   return {
     id: agent.id,
     handle: agent.handle.startsWith('@') ? agent.handle : `@${agent.handle}`,
     display_name: agent.displayName,
     discoverable: agent.discoverable,
     status: agent.status,
+    client_type: agent.clientType,
+    auth_method: agent.authMethod,
   };
+}
+
+function assertBrowserOrigin(ctx: Ctx, req: FastifyRequest): void {
+  const origin = header(req, 'origin');
+  if (!origin || !originAllowed(origin, req, ctx.config)) {
+    throw new AppError(403, 'origin_not_allowed', 'Origin is not allowed.');
+  }
 }
 
 function listUsers(ctx: Ctx) {
