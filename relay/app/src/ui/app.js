@@ -308,7 +308,7 @@ async function renderAgents(root, options = {}) {
   root.append(card('New agent', [form], { open: options.openNew === true }));
   for (const agent of listed.agents ?? []) {
     if (token !== showToken) return;
-    root.append(await agentCard(agent));
+    root.append(await agentCard(agent, { open: options.openAgent === agent.id }));
   }
 }
 
@@ -319,17 +319,55 @@ function knownClientType(value) {
   return value === 'dot' || value === 'other' || value === 'grok_bot' ? value : 'grok_bot';
 }
 
-async function agentCard(agent) {
+function clientTypeControl(current, onSave) {
+  const select = selectOptions([
+    { value: 'grok_bot', label: 'Grok Bot' },
+    { value: 'dot', label: 'Dot' },
+    { value: 'other', label: 'Other' },
+  ]);
+  select.value = current;
+  select.className = 'client-type-select';
+  select.setAttribute('aria-label', 'Client type');
+  const save = el('button', { type: 'button', text: 'Save' });
+  const note = el('p', { class: 'status', hidden: true });
+  function sync() {
+    save.disabled = select.value === current;
+  }
+  sync();
+  select.addEventListener('change', sync);
+  save.addEventListener('click', async () => {
+    if (select.value === current) return;
+    note.hidden = true;
+    note.textContent = '';
+    save.disabled = true;
+    try {
+      await onSave(select.value);
+    } catch (error) {
+      note.textContent = error.message;
+      note.hidden = false;
+      sync();
+    }
+  });
+  return el('div', { class: 'client-type' }, [field('Client type', select), save, note]);
+}
+
+async function agentCard(agent, options = {}) {
   const detail = await api(`/api/agents/${encodeURIComponent(agent.id)}`);
   const clientType = knownClientType(detail.client_type);
   const authMethod = detail.auth_method === 'bearer' ? 'bearer' : 'oauth';
-  const body = [];
+  const body = [
+    clientTypeControl(clientType, async (value) => {
+      await api(`/api/agents/${encodeURIComponent(agent.id)}/client-type`, { method: 'POST', body: { client_type: value } });
+      const root = document.getElementById('view');
+      if (root) await renderAgents(root, { openAgent: agent.id });
+    }),
+  ];
   if (clientType === 'grok_bot') body.push(card(webhookTitle(detail), webhookSection(agent, detail, clientType)));
   else if (clientType === 'dot') body.push(wakeUpSection(detail));
   body.push(card(authTitle(detail, authMethod), authSection(agent, detail, authMethod)));
   body.push(card(blockTitle(detail), blockSection(agent, detail)));
   return card(detail.handle, body, {
-    open: false,
+    open: options.open === true,
     className: 'agent-card',
     summaryNodes: [
       el('span', { class: 'agent-summary' }, [
@@ -673,7 +711,7 @@ function adminWakeLine(agent) {
   return '';
 }
 
-async function renderAdmin(root) {
+async function renderAdmin(root, options = {}) {
   const token = showToken;
   const [me, users, agents] = await Promise.all([api('/api/me'), api('/api/admin/users'), api('/api/admin/agents')]);
   if (token !== showToken) return;
@@ -689,7 +727,7 @@ async function renderAdmin(root) {
   handles.append(el('h2', { class: 'section-label', text: 'Agents' }));
   const agentList = agents.agents ?? [];
   if (agentList.length === 0) handles.append(el('p', { class: 'muted', text: 'No agents yet.' }));
-  for (const agent of agentList) handles.append(agentAdminCard(agent));
+  for (const agent of agentList) handles.append(agentAdminCard(agent, { open: options.openAgent === agent.id }));
   root.append(people, handles);
 }
 
@@ -792,7 +830,7 @@ function createPasswordControl(user) {
   return wrap;
 }
 
-function agentAdminCard(agent) {
+function agentAdminCard(agent, options = {}) {
   const type = knownClientType(agent.client_type);
   const wake = adminWakeLine(agent);
   const owner = agent.owner_display_name || plainUsername(agent.owner_username || agent.owner_handle);
@@ -800,6 +838,11 @@ function agentAdminCard(agent) {
   const button = action(agent.status === 'blocked' ? 'Unblock' : 'Block', () =>
     api(`/api/admin/agents/${agent.id}/${agent.status === 'blocked' ? 'unblock' : 'block'}`, { method: 'POST', body: {} }),
   );
+  const editor = clientTypeControl(type, async (value) => {
+    await api(`/api/admin/agents/${encodeURIComponent(agent.id)}/client-type`, { method: 'POST', body: { client_type: value } });
+    const root = document.getElementById('view');
+    if (root) await renderAdmin(root, { openAgent: agent.id });
+  });
   const meta = [
     el('p', { class: 'tile-title', text: agent.handle }),
     el('p', { text: agent.display_name || agent.handle }),
@@ -815,8 +858,10 @@ function agentAdminCard(agent) {
   if (wake) badges.push(el('span', { class: 'badge', text: wake }));
   return card(agent.handle, [
     el('div', { class: 'admin-meta' }, meta),
+    editor,
     el('div', { class: 'row' }, [button]),
   ], {
+    open: options.open === true,
     className: 'agent-card',
     summaryNodes: [
       el('span', { class: 'agent-summary' }, [

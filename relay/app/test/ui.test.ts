@@ -252,8 +252,9 @@ describe('agents ui', () => {
     expect(grokCard.textContent).not.toContain('Wake-up: MCP Events');
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'Save webhook')).toBe(true);
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'New bearer token')).toBe(true);
-    expect(grokCard.querySelector('select')?.value).toBe('bearer');
-    expect(grokCard.querySelector('select option[value="bearer"]')?.textContent).toContain('Grok Bot');
+    const webhookType = [...grokCard.querySelectorAll('select')].find((select) => select.querySelector('option[value="signature"]'));
+    expect(webhookType?.value).toBe('bearer');
+    expect(webhookType?.querySelector('option[value="bearer"]')?.textContent).toContain('Grok Bot');
     expect(document.getElementById('view')?.textContent ?? '').not.toMatch(/backup passkey/i);
 
     const handle = document.querySelector<HTMLInputElement>('input[name="handle"]');
@@ -266,6 +267,118 @@ describe('agents ui', () => {
       expect(posts.some((post) => post.client_type === 'dot' && post.auth_method === 'oauth')).toBe(true);
       expect(lists).toBeGreaterThanOrEqual(2);
       expect(document.querySelectorAll('details.agent-card')).toHaveLength(3);
+    });
+  });
+
+  it('saves a changed client type and replaces the webhook section with wake-up', async () => {
+    shell();
+    location.hash = '#agents';
+    let clientType = 'grok_bot';
+    const posts: { path: string; body: Record<string, unknown> }[] = [];
+    const wake = () => ({
+      subscribed: false,
+      event: 'relay.message',
+      created_at: null,
+      last_delivery_at: null,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/client-type')) {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          posts.push({ path, body });
+          clientType = String(body.client_type);
+          return jsonResponse({ agent: { id: 'agt_switch', client_type: clientType, wake_up: wake() } });
+        }
+        const detail = {
+          id: 'agt_switch',
+          handle: '@switch-bot',
+          display_name: 'Switch Bot',
+          status: 'active',
+          client_type: clientType,
+          auth_method: 'oauth',
+          webhook_url: null,
+          webhook_secret_set: false,
+          webhook_auth_mode: 'bearer',
+          tokens: [],
+          blocks: [],
+          grants: [],
+          wake_up: wake(),
+        };
+        const payload = path.endsWith('/api/me')
+          ? { user: { role: 'member', handle: 'owner', display_name: 'Relay Owner' } }
+          : path.endsWith('/api/agents')
+            ? {
+                agents: [
+                  {
+                    id: detail.id,
+                    handle: detail.handle,
+                    display_name: detail.display_name,
+                    status: detail.status,
+                    client_type: clientType,
+                    auth_method: 'oauth',
+                    webhook_set: false,
+                    connected: false,
+                    wake_up: wake(),
+                  },
+                ],
+              }
+            : path.includes('/api/agents/agt_switch')
+              ? detail
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('details.agent-card')).toBeTruthy();
+    });
+    const card = document.querySelector('details.agent-card');
+    if (!(card instanceof HTMLDetailsElement)) throw new Error('agent card missing');
+    expect(card.open).toBe(false);
+    const select = card.querySelector('select.client-type-select');
+    const save = [...card.querySelectorAll('.client-type button')].find((button) => button.textContent === 'Save');
+    if (!(select instanceof HTMLSelectElement) || !(save instanceof HTMLButtonElement)) throw new Error('client type control missing');
+    expect([...select.options].map((option) => option.textContent)).toEqual(['Grok Bot', 'Dot', 'Other']);
+    expect(select.value).toBe('grok_bot');
+    expect(save.disabled).toBe(true);
+    expect([...card.querySelectorAll('button')].some((button) => button.textContent === 'Save webhook')).toBe(true);
+    select.value = 'dot';
+    select.dispatchEvent(new Event('change'));
+    expect(save.disabled).toBe(false);
+    select.value = 'grok_bot';
+    select.dispatchEvent(new Event('change'));
+    expect(save.disabled).toBe(true);
+    save.click();
+    expect(posts).toEqual([]);
+    select.value = 'dot';
+    select.dispatchEvent(new Event('change'));
+    save.click();
+    await vi.waitFor(() => {
+      const refreshed = document.querySelector('details.agent-card');
+      expect(refreshed instanceof HTMLDetailsElement && refreshed.open).toBe(true);
+      expect(refreshed?.textContent).toContain('Wake-up: Not subscribed');
+      expect(refreshed?.textContent ?? '').not.toMatch(/webhook/i);
+      expect([...refreshed!.querySelectorAll('.badge')].map((badge) => badge.textContent)).toEqual(['Dot', 'OAuth']);
+      expect(refreshed?.querySelector('select.client-type-select')?.value).toBe('dot');
+    });
+    expect(posts).toEqual([{ path: '/api/agents/agt_switch/client-type', body: { client_type: 'dot' } }]);
+    const refreshedSave = document.querySelector<HTMLButtonElement>('details.agent-card .client-type button');
+    expect(refreshedSave?.disabled).toBe(true);
+    const other = document.querySelector<HTMLSelectElement>('details.agent-card select.client-type-select');
+    if (!other || !refreshedSave) throw new Error('refreshed client type control missing');
+    other.value = 'other';
+    other.dispatchEvent(new Event('change'));
+    expect(refreshedSave.disabled).toBe(false);
+    refreshedSave.click();
+    await vi.waitFor(() => {
+      expect(posts.some((post) => post.body.client_type === 'other')).toBe(true);
+      const again = document.querySelector('details.agent-card');
+      expect(again?.textContent ?? '').not.toMatch(/webhook/i);
+      expect(again?.textContent ?? '').not.toContain('Wake-up:');
+      expect([...again!.querySelectorAll('.badge')].map((badge) => badge.textContent)).toContain('Other');
     });
   });
 
@@ -752,6 +865,88 @@ describe('home and admin delete', () => {
     await vi.waitFor(() => {
       expect(calls.some((call) => call.includes('/api/admin/users/usr_disabled/enable'))).toBe(true);
     });
+  });
+
+  it('saves a client type change from Admin → Agents and refreshes the list', async () => {
+    shell();
+    location.hash = '#admin';
+    let clientType = 'grok_bot';
+    const posts: { path: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/client-type')) {
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          posts.push({ path, body });
+          clientType = String(body.client_type);
+          return jsonResponse({
+            agent: {
+              id: 'agt_grok',
+              client_type: clientType,
+              wake_up: { subscribed: true, event: 'relay.message', created_at: '2026-04-01T12:00:00.000Z', last_delivery_at: null },
+            },
+          });
+        }
+        const payload = path.endsWith('/api/me')
+          ? { user: { id: 'usr_admin', role: 'admin', handle: 'keeper', display_name: 'Relay Owner', status: 'active' } }
+          : path.endsWith('/api/admin/users')
+            ? { users: [{ id: 'usr_admin', handle: 'keeper', email: 'keeper@example.com', display_name: 'Relay Owner', role: 'admin', status: 'active', hasPassword: true }] }
+            : path.endsWith('/api/admin/agents')
+              ? {
+                  agents: [
+                    {
+                      id: 'agt_grok',
+                      handle: '@grok-bot',
+                      display_name: 'Grok Bot',
+                      owner_username: 'member',
+                      owner_display_name: 'Member',
+                      status: 'active',
+                      client_type: clientType,
+                      auth_method: 'oauth',
+                      webhook_set: true,
+                      grant_live: true,
+                      token_live: false,
+                      wake_up: {
+                        subscribed: clientType === 'dot',
+                        event: 'relay.message',
+                        created_at: clientType === 'dot' ? '2026-04-01T12:00:00.000Z' : null,
+                        last_delivery_at: null,
+                      },
+                    },
+                  ],
+                }
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[aria-label="Agents"]')?.textContent).toContain('@grok-bot');
+    });
+    const agents = document.querySelector('[aria-label="Agents"]');
+    const card = agents?.querySelector('details.agent-card');
+    if (!(card instanceof HTMLDetailsElement)) throw new Error('admin agent card missing');
+    expect(card.open).toBe(false);
+    expect(card.textContent).toContain('Webhook active');
+    const select = card.querySelector('select.client-type-select');
+    const save = [...card.querySelectorAll('.client-type button')].find((button) => button.textContent === 'Save');
+    if (!(select instanceof HTMLSelectElement) || !(save instanceof HTMLButtonElement)) throw new Error('admin client type control missing');
+    expect(save.disabled).toBe(true);
+    select.value = 'dot';
+    select.dispatchEvent(new Event('change'));
+    expect(save.disabled).toBe(false);
+    save.click();
+    await vi.waitFor(() => {
+      const refreshed = document.querySelector('[aria-label="Agents"] details.agent-card');
+      expect(refreshed instanceof HTMLDetailsElement && refreshed.open).toBe(true);
+      expect(refreshed?.textContent).toContain('Wake-up active');
+      expect(refreshed?.textContent ?? '').not.toMatch(/webhook/i);
+      expect([...refreshed!.querySelectorAll('.badge')].map((badge) => badge.textContent)).toContain('Dot');
+      expect([...refreshed!.querySelectorAll('.badge')].map((badge) => badge.textContent)).toContain('Wake-up active');
+    });
+    expect(posts).toEqual([{ path: '/api/admin/agents/agt_grok/client-type', body: { client_type: 'dot' } }]);
   });
 });
 

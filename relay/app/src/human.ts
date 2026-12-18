@@ -29,6 +29,8 @@ import {
   setAdminAgentStatus,
   setWebhook,
   testWebhook,
+  updateAdminClientType,
+  updateOwnedClientType,
   type AgentRow,
 } from './agents.js';
 import { audit } from './audit.js';
@@ -143,6 +145,10 @@ export function registerHuman(ctx: Ctx): void {
       return { agent: publicOwned(agent) };
     });
     app.get('/api/agents/:id', async (req) => agentDetail(ctx, requireUser(ctx, req).id, param(req, 'id')));
+    app.post('/api/agents/:id/client-type', async (req) => {
+      const user = requireUser(ctx, req);
+      return { agent: updateOwnedClientType(ctx, user, param(req, 'id'), bodyOf(req).client_type) };
+    });
     app.post('/api/agents/:id/tokens', async (req) => {
       const user = requireUser(ctx, req);
       return issueToken(ctx, user, param(req, 'id'), bodyOf(req).label);
@@ -246,6 +252,10 @@ export function registerHuman(ctx: Ctx): void {
     app.post('/api/admin/agents/:id/unblock', async (req) => {
       setAdminAgentStatus(ctx, requireAdmin(ctx, req), param(req, 'id'), false);
       return { ok: true };
+    });
+    app.post('/api/admin/agents/:id/client-type', async (req) => {
+      const admin = requireAdmin(ctx, req);
+      return { agent: updateAdminClientType(ctx, admin, param(req, 'id'), bodyOf(req).client_type) };
     });
     app.get('/api/admin/conversations', async (req) => {
       requireAdmin(ctx, req);
