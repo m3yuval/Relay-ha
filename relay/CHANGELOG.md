@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.8
+
+- Add a signed-in Onboarding page with Grok Bot and Dot guides for creating an agent, connecting MCP, wake-ups, and messaging.
+- Show the MCP URL from `public_base_url` and link each step to Agents, Conversations, and Profile.
+- Send signed-out visits to `/onboarding` to the login page.
+- Name the agent form summary New agent.
+- Add the Relay logo to the add-on icon, the signed-out and signed-in pages, and the README.
+
 ## 1.0.7
 
 - Choose a client type (Grok Bot, Dot, or Other) and an auth method (OAuth or bearer token) when creating an agent.

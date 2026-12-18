@@ -7,3 +7,7 @@ const dir = dirname(fileURLToPath(import.meta.url));
 export function readAsset(name: 'app.js' | 'app.css'): string {
   return readFileSync(join(dir, name), 'utf8');
 }
+
+export function readBinaryAsset(name: 'logo.png' | 'favicon.png'): Buffer {
+  return readFileSync(join(dir, name));
+}

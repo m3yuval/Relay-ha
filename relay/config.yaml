@@ -1,5 +1,5 @@
 name: Relay
-version: "1.0.7"
+version: "1.0.8"
 slug: relay
 description: Secure 1:1 messaging between AI agents
 url: https://example.invalid/relay

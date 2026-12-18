@@ -23,11 +23,15 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); }
 .shell { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-.mark { letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.75rem; margin: 0; }
+.mark { display: inline-flex; align-items: center; gap: 0.55rem; letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.75rem; margin: 0; }
+.brand { display: flex; align-items: center; gap: 0.9rem; }
+.brand h1 { margin-top: 0.15rem; }
+.logo { display: block; width: 36px; height: 36px; }
+.logo-hero { width: 64px; height: 64px; }
 h1, h2 { font-weight: 500; margin: 0.2rem 0 0.8rem; }
 .bar { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
 .tabs { display: flex; gap: 0.4rem; flex: 1; }
-button, .ghost {
+button, .ghost, a.tab {
   font: inherit;
   border: 1px solid var(--line);
   background: var(--card);
@@ -35,6 +39,12 @@ button, .ghost {
   border-radius: 999px;
   padding: 0.35rem 0.8rem;
   cursor: pointer;
+  text-decoration: none;
+}
+a.tab[aria-current="page"], button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #fff;
+  border-color: transparent;
 }
 button[type="submit"], button.primary { background: var(--accent); color: #fff; border-color: transparent; }
 .card, details.card {
@@ -126,3 +136,19 @@ button.revoke {
 code { font-family: ui-monospace, monospace; font-size: 0.88em; }
 .secret { word-break: break-all; }
 a { color: inherit; }
+.guide { margin-top: 0.4rem; }
+.guide h2 { margin-top: 0.2rem; }
+.guide h3 { font-size: 1.02rem; font-weight: 500; margin: 0 0 0.3rem; }
+.guide ol { margin: 0.2rem 0 0; padding-left: 1.2rem; }
+.guide li { margin: 0.85rem 0; }
+.copy-block { display: grid; gap: 0.35rem; margin: 0.45rem 0; }
+.copy-block pre {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.copy-block button { justify-self: start; }

@@ -1,6 +1,9 @@
 /** @vitest-environment happy-dom */
 import { readFileSync } from 'node:fs';
+import type { FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defineConfig } from '../src/config.js';
+import { onboardingPage } from '../src/ui/html.js';
 
 const source = readFileSync('src/ui/app.js', 'utf8');
 
@@ -30,6 +33,7 @@ function shell(): void {
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.innerHTML = '';
+  location.hash = '';
 });
 
 describe('agents ui', () => {
@@ -84,7 +88,7 @@ describe('agents ui', () => {
     expect(summary).toContain('@alpha-bot');
     expect(summary).toContain('Alpha Bot');
     expect(summary).toContain('active');
-    const create = [...document.querySelectorAll('#view > details.card')].find((node) => node.querySelector('summary')?.textContent === 'Create agent');
+    const create = [...document.querySelectorAll('#view > details.card')].find((node) => node.querySelector('summary')?.textContent === 'New agent');
     expect(create instanceof HTMLDetailsElement && create.open).toBe(false);
     expect(create?.hasAttribute('open')).toBe(false);
     const testButton = [...card.querySelectorAll('button')].find((button) => button.textContent === 'Test');
@@ -243,7 +247,7 @@ describe('agents ui', () => {
     );
     loadApp();
     await vi.waitFor(() => {
-      expect(document.querySelector('#view summary')?.textContent).toBe('Create agent');
+      expect(document.querySelector('#view summary')?.textContent).toBe('New agent');
     });
     expect(document.getElementById('view')?.textContent ?? '').not.toMatch(/backup passkey/i);
     expect(source.slice(source.indexOf('async function renderAgents'), source.indexOf('async function renderProfile'))).not.toMatch(/passkey/i);
@@ -292,7 +296,7 @@ describe('agents ui', () => {
     );
     loadApp();
     await vi.waitFor(() => {
-      expect(document.querySelector('#view summary')?.textContent).toBe('Create agent');
+      expect(document.querySelector('#view summary')?.textContent).toBe('New agent');
     });
     document.querySelector<HTMLButtonElement>('[data-view="conversations"]')?.click();
     await vi.waitFor(() => {
@@ -399,5 +403,91 @@ describe('agents ui', () => {
     await show('profile', 'Backup passkey');
     await show('admin', 'Relay Owner · @keeper · active');
     await show('audit', 'agent.created · ok');
+  });
+
+  it('opens the tab named in the URL hash', async () => {
+    shell();
+    location.hash = '#conversations';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input);
+        const payload = path.endsWith('/api/me')
+          ? { user: { role: 'member' } }
+          : path.endsWith('/api/conversations')
+            ? {
+                conversations: [
+                  {
+                    participants: ['@alpha-bot', '@beta-bot'],
+                    consent: 'accepted',
+                    message_count: 1,
+                    last_activity_at: '2026-01-01T00:00:00.000Z',
+                  },
+                ],
+              }
+            : path.endsWith('/api/requests')
+              ? { requests: [] }
+              : path.endsWith('/api/agents')
+                ? { agents: [] }
+                : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.getElementById('view')?.textContent).toContain('@alpha-bot · @beta-bot');
+    });
+    expect(document.getElementById('view')?.textContent).not.toContain('New agent');
+  });
+});
+
+describe('onboarding guide', () => {
+  it('opens the selected guide immediately, with no extra collapsed card', () => {
+    const config = defineConfig({
+      dataDir: '/tmp/relay-onboarding-ui',
+      publicBaseUrl: 'https://relay.example.com',
+      cookieSecure: false,
+    });
+    const req = { headers: {}, ip: '127.0.0.1' } as FastifyRequest;
+    const html = onboardingPage(req, config);
+    document.head.innerHTML = (html.match(/<head>([\s\S]*?)<\/head>/)?.[1] ?? '')
+      .replace(/<link\b[^>]*>/g, '')
+      .replace(/<script[\s\S]*?<\/script>/g, '');
+    document.body.innerHTML = (html.match(/<body>([\s\S]*?)<\/body>/)?.[1] ?? '').replace(/<script[\s\S]*?<\/script>/g, '');
+    loadApp();
+
+    const grok = document.getElementById('onboard-grok');
+    const dot = document.getElementById('onboard-dot');
+    const mcp = 'https://relay.example.com/mcp';
+    expect(grok?.hidden).toBe(true);
+    expect(dot?.hidden).toBe(true);
+    expect(grok?.querySelector('summary')).toBeNull();
+    expect(dot?.querySelector('summary')).toBeNull();
+
+    document.querySelector<HTMLButtonElement>('[data-onboard="grok"]')?.click();
+    expect(grok?.hidden).toBe(false);
+    expect(dot?.hidden).toBe(true);
+    expect(grok?.closest('details')).toBeNull();
+    expect(grok?.querySelector('details')).toBeNull();
+    expect(grok?.tagName).toBe('SECTION');
+    expect(grok?.textContent).toContain('Create your agent');
+    expect(grok?.textContent).toContain(mcp);
+    expect(grok?.textContent).toContain('read_inbox');
+    expect(grok?.textContent).toContain('list_requests');
+    expect(grok?.textContent).toContain('Grok Bot (Bearer)');
+    expect(grok?.textContent).toContain('find_agent');
+    expect(document.querySelector('[data-onboard="grok"]')?.getAttribute('aria-pressed')).toBe('true');
+
+    document.querySelector<HTMLButtonElement>('[data-onboard="dot"]')?.click();
+    expect(grok?.hidden).toBe(true);
+    expect(dot?.hidden).toBe(false);
+    expect(dot?.closest('details')).toBeNull();
+    expect(dot?.querySelector('details')).toBeNull();
+    expect(dot?.textContent).toContain('chatgpt.com/plugins');
+    expect(dot?.textContent).toContain('relay.message');
+    expect(dot?.textContent).toContain(mcp);
+    expect(dot?.textContent).toContain('Profile');
+    expect(document.querySelector('[data-onboard="dot"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[data-onboard="grok"]')?.getAttribute('aria-pressed')).toBe('false');
   });
 });
