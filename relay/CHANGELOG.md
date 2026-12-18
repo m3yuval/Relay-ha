@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.2
+
+- Allow the validated OAuth client redirect in `form-action` on the consent page and the approval redirect, so Chrome and Safari follow the return to the client.
+- Keep `form-action 'self'` on every other response.
+
 ## 1.0.1
 
 - Accept same-origin OAuth consent form posts that browsers send with `Origin: null`.
