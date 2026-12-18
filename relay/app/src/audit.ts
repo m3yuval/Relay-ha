@@ -12,6 +12,8 @@ const META_KEYS = new Set([
   'scope',
   'discoverable',
   'limit',
+  'client_type',
+  'auth_method',
 ]);
 
 const FORBIDDEN_KEYS = new Set([

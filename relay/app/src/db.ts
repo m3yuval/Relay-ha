@@ -141,6 +141,8 @@ CREATE TABLE agents (
   webhook_url_enc BLOB,
   webhook_secret_enc BLOB,
   webhook_auth_mode TEXT NOT NULL DEFAULT 'signature',
+  client_type TEXT NOT NULL DEFAULT 'grok_bot',
+  auth_method TEXT NOT NULL DEFAULT 'oauth',
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -360,6 +362,12 @@ export function migrate(db: DB): void {
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 2, Date.now());
     });
   }
+  if (schemaVersion(db) < 3) {
+    transaction(db, () => {
+      ensureAgentKindColumns(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 3, Date.now());
+    });
+  }
 }
 
 function schemaVersion(db: DB): number {
@@ -372,6 +380,35 @@ function ensureWebhookAuthMode(db: DB): void {
   const columns = all(db, 'PRAGMA table_info(agents)');
   if (columns.some((column) => column.name === 'webhook_auth_mode')) return;
   db.exec(`ALTER TABLE agents ADD COLUMN webhook_auth_mode TEXT NOT NULL DEFAULT 'signature'`);
+}
+
+function ensureAgentKindColumns(db: DB): void {
+  const names = new Set(all(db, 'PRAGMA table_info(agents)').map((column) => String(column.name)));
+  if (!names.has('client_type')) {
+    db.exec(`ALTER TABLE agents ADD COLUMN client_type TEXT NOT NULL DEFAULT 'grok_bot'`);
+  }
+  const addedAuth = !names.has('auth_method');
+  if (addedAuth) {
+    db.exec(`ALTER TABLE agents ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'oauth'`);
+  }
+  if (!addedAuth || !tableExists(db, 'agent_tokens') || !tableExists(db, 'oauth_grants')) return;
+  // Existing token-only agents keep a bearer card. OAuth grants, including mixed rows, stay oauth.
+  db.exec(`
+    UPDATE agents
+    SET auth_method = 'bearer'
+    WHERE EXISTS (
+      SELECT 1 FROM agent_tokens t
+      WHERE t.agent_id = agents.id AND t.revoked_at IS NULL
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM oauth_grants g
+      WHERE g.agent_id = agents.id AND g.revoked_at IS NULL
+    )
+  `);
+}
+
+function tableExists(db: DB, name: string): boolean {
+  return Boolean(get(db, `SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?`, name));
 }
 
 export function resetInflightDeliveries(db: DB): void {

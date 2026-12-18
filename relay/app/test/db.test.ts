@@ -29,9 +29,17 @@ describe('webhook_auth_mode migration', () => {
     expect(String(auth?.type).toUpperCase()).toBe('TEXT');
     expect(Number(auth?.notnull)).toBe(1);
     expect(String(auth?.dflt_value ?? '')).toContain('signature');
-    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(2);
+    const clientType = column(db, 'client_type');
+    const authMethod = column(db, 'auth_method');
+    expect(String(clientType?.type).toUpperCase()).toBe('TEXT');
+    expect(Number(clientType?.notnull)).toBe(1);
+    expect(String(clientType?.dflt_value ?? '')).toContain('grok_bot');
+    expect(String(authMethod?.type).toUpperCase()).toBe('TEXT');
+    expect(Number(authMethod?.notnull)).toBe(1);
+    expect(String(authMethod?.dflt_value ?? '')).toContain('oauth');
+    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(3);
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
     db.close();
   });
 
@@ -60,8 +68,12 @@ describe('webhook_auth_mode migration', () => {
     `);
     migrate(db);
     expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_existing')?.webhook_auth_mode).toBe('signature');
+    expect(get(db, 'SELECT client_type, auth_method FROM agents WHERE id = ?', 'agt_existing')).toMatchObject({
+      client_type: 'grok_bot',
+      auth_method: 'oauth',
+    });
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
     db.close();
   });
 
@@ -81,7 +93,100 @@ describe('webhook_auth_mode migration', () => {
     `);
     expect(() => migrate(db)).not.toThrow();
     expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_ready')?.webhook_auth_mode).toBe('signature');
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
+    db.close();
+  });
+});
+
+describe('client_type and auth_method migration', () => {
+  it('adds the columns to an existing database and keeps token-only agents on bearer', () => {
+    const db = tempDb();
+    db.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at INTEGER NOT NULL
+      );
+      INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1), (2, 2);
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        owner_user_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        discoverable INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        webhook_auth_mode TEXT NOT NULL DEFAULT 'signature',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE agent_tokens (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        revoked_at INTEGER
+      );
+      CREATE TABLE oauth_grants (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        revoked_at INTEGER
+      );
+      INSERT INTO agents (id, owner_user_id, handle, display_name, discoverable, status, created_at, updated_at) VALUES
+        ('agt_token', 'usr_a', 'token-bot', 'Token', 1, 'active', 1, 1),
+        ('agt_grant', 'usr_a', 'grant-bot', 'Grant', 1, 'active', 2, 2),
+        ('agt_both', 'usr_a', 'both-bot', 'Both', 1, 'active', 3, 3),
+        ('agt_revoked', 'usr_a', 'revoked-bot', 'Revoked', 1, 'active', 4, 4),
+        ('agt_plain', 'usr_a', 'plain-bot', 'Plain', 1, 'active', 5, 5);
+      INSERT INTO agent_tokens (id, agent_id, revoked_at) VALUES
+        ('atk_token', 'agt_token', NULL),
+        ('atk_both', 'agt_both', NULL),
+        ('atk_revoked', 'agt_revoked', 9);
+      INSERT INTO oauth_grants (id, agent_id, revoked_at) VALUES
+        ('grn_grant', 'agt_grant', NULL),
+        ('grn_both', 'agt_both', NULL);
+    `);
+    migrate(db);
+    const kind = (id: string) => get(db, 'SELECT client_type, auth_method FROM agents WHERE id = ?', id);
+    expect(kind('agt_token')).toMatchObject({ client_type: 'grok_bot', auth_method: 'bearer' });
+    expect(kind('agt_grant')).toMatchObject({ client_type: 'grok_bot', auth_method: 'oauth' });
+    expect(kind('agt_both')).toMatchObject({ client_type: 'grok_bot', auth_method: 'oauth' });
+    expect(kind('agt_revoked')).toMatchObject({ client_type: 'grok_bot', auth_method: 'oauth' });
+    expect(kind('agt_plain')).toMatchObject({ client_type: 'grok_bot', auth_method: 'oauth' });
+    db.exec(`UPDATE agents SET auth_method = 'oauth' WHERE id = 'agt_token'`);
+    migrate(db);
+    expect(kind('agt_token')).toMatchObject({ auth_method: 'oauth' });
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3]);
+    db.close();
+  });
+
+  it('leaves an existing auth_method value in place', () => {
+    const db = tempDb();
+    db.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at INTEGER NOT NULL
+      );
+      INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1), (2, 2);
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        client_type TEXT NOT NULL DEFAULT 'grok_bot',
+        auth_method TEXT NOT NULL DEFAULT 'oauth'
+      );
+      CREATE TABLE agent_tokens (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        revoked_at INTEGER
+      );
+      CREATE TABLE oauth_grants (
+        id TEXT PRIMARY KEY,
+        agent_id TEXT NOT NULL,
+        revoked_at INTEGER
+      );
+      INSERT INTO agents (id, client_type, auth_method) VALUES ('agt_keep', 'other', 'oauth');
+      INSERT INTO agent_tokens (id, agent_id, revoked_at) VALUES ('atk_keep', 'agt_keep', NULL);
+    `);
+    migrate(db);
+    expect(get(db, 'SELECT client_type, auth_method FROM agents WHERE id = ?', 'agt_keep')).toMatchObject({
+      client_type: 'other',
+      auth_method: 'oauth',
+    });
     db.close();
   });
 });

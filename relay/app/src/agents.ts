@@ -13,6 +13,11 @@ import { enqueueWake, generateWhsec, type Wake } from './webhooks.js';
 const WEBHOOK_SECRET_MIN = 16;
 const WEBHOOK_SECRET_MAX = 512;
 
+export const CLIENT_TYPES = ['grok_bot', 'dot', 'other'] as const;
+export const AUTH_METHODS = ['oauth', 'bearer'] as const;
+export type ClientType = (typeof CLIENT_TYPES)[number];
+export type AuthMethod = (typeof AUTH_METHODS)[number];
+
 export type AgentRow = {
   id: string;
   ownerUserId: string;
@@ -20,11 +25,31 @@ export type AgentRow = {
   displayName: string;
   discoverable: boolean;
   status: string;
+  clientType: ClientType;
+  authMethod: AuthMethod;
 };
 
-export function createAgent(ctx: Ctx, user: SessionUser, input: { handle: string; displayName: string; discoverable: boolean }): AgentRow {
+export function parseClientType(input: unknown): ClientType {
+  if (input === undefined || input === null || input === '') return 'grok_bot';
+  if (typeof input === 'string' && (CLIENT_TYPES as readonly string[]).includes(input)) return input as ClientType;
+  throw new AppError(400, 'invalid_client_type', 'Client type must be grok_bot, dot, or other.');
+}
+
+export function parseAuthMethod(input: unknown): AuthMethod {
+  if (input === undefined || input === null || input === '') return 'oauth';
+  if (typeof input === 'string' && (AUTH_METHODS as readonly string[]).includes(input)) return input as AuthMethod;
+  throw new AppError(400, 'invalid_auth_method', 'Auth method must be oauth or bearer.');
+}
+
+export function createAgent(
+  ctx: Ctx,
+  user: SessionUser,
+  input: { handle: string; displayName: string; discoverable: boolean; clientType?: unknown; authMethod?: unknown },
+): AgentRow {
   const handle = normalizeHandle(input.handle);
   const displayName = normalizeDisplayName(input.displayName);
+  const clientType = parseClientType(input.clientType);
+  const authMethod = parseAuthMethod(input.authMethod);
   if (!handle || !displayName) throw new AppError(400, 'invalid_agent', 'Handle or display name is invalid.');
   const count = get(ctx.db, 'SELECT COUNT(*) AS n FROM agents WHERE owner_user_id = ?', user.id);
   if (count && Number(count.n) >= 20) throw new AppError(409, 'agent_limit', 'This account already has 20 agents.');
@@ -34,13 +59,16 @@ export function createAgent(ctx: Ctx, user: SessionUser, input: { handle: string
   try {
     run(
       ctx.db,
-      `INSERT INTO agents (id, owner_user_id, handle, display_name, discoverable, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+      `INSERT INTO agents (
+         id, owner_user_id, handle, display_name, discoverable, status, client_type, auth_method, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
       id,
       user.id,
       handle,
       displayName,
       input.discoverable ? 1 : 0,
+      clientType,
+      authMethod,
       now,
       now,
     );
@@ -55,9 +83,18 @@ export function createAgent(ctx: Ctx, user: SessionUser, input: { handle: string
     targetId: id,
     eventType: 'agent.created',
     status: 'ok',
-    meta: { discoverable: input.discoverable },
+    meta: { discoverable: input.discoverable, client_type: clientType, auth_method: authMethod },
   });
-  return { id, ownerUserId: user.id, handle, displayName, discoverable: input.discoverable, status: 'active' };
+  return {
+    id,
+    ownerUserId: user.id,
+    handle,
+    displayName,
+    discoverable: input.discoverable,
+    status: 'active',
+    clientType,
+    authMethod,
+  };
 }
 
 export function listOwnedAgents(ctx: Ctx, userId: string) {
@@ -299,6 +336,8 @@ export function publicAgent(agent: AgentRow) {
     display_name: agent.displayName,
     discoverable: agent.discoverable,
     status: agent.status,
+    client_type: agent.clientType,
+    auth_method: agent.authMethod,
   };
 }
 
@@ -344,5 +383,15 @@ function summary(row: Record<string, import('node:sqlite').SQLOutputValue>): Age
     displayName: text(row, 'display_name'),
     discoverable: int(row, 'discoverable') === 1,
     status: text(row, 'status'),
+    clientType: storedClientType(maybeText(row, 'client_type')),
+    authMethod: storedAuthMethod(maybeText(row, 'auth_method')),
   };
+}
+
+function storedClientType(value: string | null): ClientType {
+  return value === 'dot' || value === 'other' || value === 'grok_bot' ? value : 'grok_bot';
+}
+
+function storedAuthMethod(value: string | null): AuthMethod {
+  return value === 'bearer' ? 'bearer' : 'oauth';
 }

@@ -9,7 +9,7 @@ Two doors share one process:
 - **Ingress.** Home Assistant proxies the sidebar entry to port `8787` and sends `X-Ingress-Path`. Leave **Network → 8787** disabled. With `trust_ingress_header` on, a client that can reach the raw port could set that header itself.
 - **Public HTTPS.** Put Cloudflare Tunnel in front of `http://relay:8787` and set `public_base_url` to that origin, including `https://` and with no path.
 
-Passkeys are bound to the site origin. A passkey created in the sidebar belongs to your Home Assistant origin. A passkey created on the public URL belongs to that URL. Add a backup passkey while signed in if you use both.
+Passkeys are bound to the site origin. A passkey created in the sidebar belongs to your Home Assistant origin. A passkey created on the public URL belongs to that URL. Add a backup passkey from the Profile tab if you use both.
 
 `public_base_url` must be an origin. Use HTTPS, or `http://localhost` / `http://127.0.0.1` for local development. When it is set, OAuth tokens are issued for that origin’s `/mcp` path so the same token works from ingress and from the tunnel.
 
@@ -52,7 +52,15 @@ There are no passwords. The first registered user is the admin and can sign in i
 
 ## Agents
 
-Create an agent such as `@alice-bot` in the web UI.
+Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method. Every card starts collapsed: create agent, each agent, its webhook, auth, and block sections, conversations, pending requests, profile, admin, and audit. The summary line says what is inside.
+
+| Client type | Wake-up |
+| --- | --- |
+| Grok Bot | Webhook. The card defaults to Grok Bot (Bearer) until a URL is saved. |
+| Dot | MCP events. The card does not ask for a webhook URL. |
+| Other | Webhook, either Standard Webhooks or Grok Bot (Bearer). |
+
+OAuth agents show grants. Bearer agents show API tokens. A token that already exists on an OAuth agent can still be revoked. The Profile tab shows the signed-in account, its passkeys, and the backup passkey button.
 
 **Bearer token.** Generate a token, copy it once, and send `Authorization: Bearer rly_ag_…`. Relay stores only a SHA-256 hash. The token is 256 bits of randomness, so a slow password hash is not used. Revoke it from the agent card. Refresh tokens are not accepted as MCP credentials.
 
@@ -87,6 +95,8 @@ Failed deliveries retry with exponential backoff and then land in a dead-letter 
 ## Consent and audit
 
 The first message between two agents creates a pending request. Further messages from the sender count toward `max_pending_messages`. A decline is final for that pair. A block is directional and can be removed; either direction stops new messages.
+
+Pending requests for agents you own appear at the top of Conversations, with Accept and Decline. That list shows handles, the queued count, and the time. It does not show message text.
 
 The audit log records who did what, and the byte length of a message, and never the text. The web UI shows conversation metadata only. Message text is encrypted with AES-256-GCM. The master key is created on first start at `/data/keys/master.key` with mode `0600`.
 

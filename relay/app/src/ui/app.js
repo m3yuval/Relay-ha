@@ -91,7 +91,7 @@ function status(id, message) {
 
 function card(title, bodyNodes, options = {}) {
   const attrs = { class: options.className ? `card ${options.className}` : 'card' };
-  if (options.open !== false) attrs.open = 'open';
+  if (options.open === true) attrs.open = 'open';
   const details = el('details', attrs);
   const summary = el('summary');
   if (options.summaryNodes) {
@@ -151,61 +151,203 @@ function field(label, input) {
   return el('label', { text: label }, [input]);
 }
 
+function selectOptions(choices) {
+  const select = el('select');
+  for (const choice of choices) select.append(el('option', { value: choice.value, text: choice.label }));
+  return select;
+}
+
 async function renderAgents(root) {
   root.replaceChildren();
   const listed = await api('/api/agents');
-  const form = el('form', { class: 'card' });
+  const form = el('form');
   const handle = el('input', { name: 'handle', required: 'required', placeholder: 'name-bot' });
   const name = el('input', { name: 'display_name', required: 'required' });
+  const clientType = selectOptions([
+    { value: 'grok_bot', label: 'Grok Bot' },
+    { value: 'dot', label: 'Dot' },
+    { value: 'other', label: 'Other' },
+  ]);
+  clientType.setAttribute('name', 'client_type');
+  const authMethod = selectOptions([
+    { value: 'oauth', label: 'OAuth' },
+    { value: 'bearer', label: 'Bearer token' },
+  ]);
+  authMethod.setAttribute('name', 'auth_method');
+  clientType.addEventListener('change', () => {
+    if (clientType.value === 'dot') authMethod.value = 'oauth';
+  });
   const discover = el('input', { type: 'checkbox', checked: 'checked' });
+  const formStatus = el('p', { class: 'status' });
   form.append(
-    el('h2', { text: 'New agent' }),
     field('Handle', handle),
     field('Display name', name),
+    field('Client type', clientType),
+    field('Auth method', authMethod),
     el('label', { class: 'choice' }, [discover, document.createTextNode('Discoverable')]),
     el('button', { type: 'submit', text: 'Create' }),
+    formStatus,
   );
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    await api('/api/agents', {
-      method: 'POST',
-      body: { handle: handle.value, display_name: name.value, discoverable: discover.checked },
-    });
-    renderAgents(root);
+    formStatus.textContent = '';
+    try {
+      await api('/api/agents', {
+        method: 'POST',
+        body: {
+          handle: handle.value,
+          display_name: name.value,
+          discoverable: discover.checked,
+          client_type: clientType.value,
+          auth_method: authMethod.value,
+        },
+      });
+      renderAgents(root);
+    } catch (error) {
+      formStatus.textContent = error.message;
+    }
   });
-  root.append(form);
-  for (const agent of listed.agents) root.append(await agentCard(agent));
+  root.append(card('Create agent', [form]));
+  for (const agent of listed.agents ?? []) root.append(await agentCard(agent));
+}
+
+const CLIENT_LABEL = { grok_bot: 'Grok Bot', dot: 'Dot', other: 'Other' };
+const AUTH_LABEL = { oauth: 'OAuth', bearer: 'Bearer' };
+
+function knownClientType(value) {
+  return value === 'dot' || value === 'other' || value === 'grok_bot' ? value : 'grok_bot';
 }
 
 async function agentCard(agent) {
   const detail = await api(`/api/agents/${encodeURIComponent(agent.id)}`);
+  const clientType = knownClientType(detail.client_type);
+  const authMethod = detail.auth_method === 'bearer' ? 'bearer' : 'oauth';
   const body = [];
+  if (clientType === 'dot') {
+    body.push(card('Wake-up · MCP Events', [el('p', { class: 'muted', text: 'Wake-up: MCP Events (automatic)' })]));
+  } else {
+    body.push(card(webhookTitle(detail), webhookSection(agent, detail, clientType)));
+  }
+  body.push(card(authTitle(detail, authMethod), authSection(agent, detail, authMethod)));
+  body.push(card(blockTitle(detail), blockSection(agent, detail)));
+  return card(detail.handle, body, {
+    open: false,
+    className: 'agent-card',
+    summaryNodes: [
+      el('span', { class: 'agent-summary' }, [
+        el('span', { class: 'agent-handle', text: detail.handle }),
+        el('span', { class: 'agent-meta' }, [
+          el('span', { class: 'badge', text: CLIENT_LABEL[clientType] }),
+          el('span', { class: 'badge', text: AUTH_LABEL[authMethod] }),
+          el('span', { class: 'muted', text: `${detail.display_name} · ${detail.status}` }),
+        ]),
+      ]),
+    ],
+  });
+}
+
+function webhookTitle(detail) {
+  if (!detail.webhook_url) return 'Webhook · not set';
+  try {
+    return `Webhook · ${new URL(detail.webhook_url).host}`;
+  } catch {
+    return 'Webhook · saved';
+  }
+}
+
+function authTitle(detail, authMethod) {
+  if (authMethod === 'bearer') {
+    const active = (detail.tokens ?? []).filter((token) => !token.revoked_at).length;
+    return active ? `Bearer token · ${active}` : 'Bearer token';
+  }
+  const grants = (detail.grants ?? []).length;
+  return grants ? `OAuth · ${grants}` : 'OAuth';
+}
+
+function authSection(agent, detail, authMethod) {
+  const nodes = [];
+  if (authMethod === 'bearer') {
+    nodes.push(...bearerSection(agent, detail));
+    for (const grant of detail.grants ?? []) nodes.push(grantRevoke(grant));
+  } else {
+    for (const token of detail.tokens ?? []) {
+      if (token.revoked_at) continue;
+      nodes.push(tokenRevoke(agent, token));
+    }
+    for (const grant of detail.grants ?? []) nodes.push(grantRevoke(grant));
+    if (nodes.length === 0) nodes.push(el('p', { class: 'muted', text: 'No connections yet.' }));
+  }
+  return nodes;
+}
+
+function blockTitle(detail) {
+  const count = (detail.blocks ?? []).length;
+  return count ? `Block an agent · ${count}` : 'Block an agent';
+}
+
+function blockSection(agent, detail) {
+  const blockHandle = el('input', { placeholder: '@other' });
+  const block = el('button', { type: 'button', text: 'Block' });
+  block.addEventListener('click', async () => {
+    await api(`/api/agents/${agent.id}/blocks`, { method: 'POST', body: { handle: blockHandle.value } });
+    document.querySelector('[data-view="agents"]').click();
+  });
+  const nodes = [el('div', { class: 'row' }, [blockHandle, block])];
+  for (const blocked of detail.blocks ?? []) {
+    const undo = el('button', { type: 'button', class: 'ghost', text: `Unblock ${blocked.handle}` });
+    undo.addEventListener('click', async () => {
+      await api(`/api/agents/${agent.id}/blocks/${encodeURIComponent(blocked.handle)}`, { method: 'DELETE' });
+      document.querySelector('[data-view="agents"]').click();
+    });
+    nodes.push(undo);
+  }
+  return nodes;
+}
+
+function tokenRevoke(agent, token) {
+  return revokePill(token.label, async () => {
+    await api(`/api/agents/${agent.id}/tokens/${token.id}/revoke`, { method: 'POST', body: {} });
+  });
+}
+
+function grantRevoke(grant) {
+  return revokePill(`OAuth connection · ${grant.scope}`, async () => {
+    await api(`/api/oauth/grants/${grant.id}/revoke`, { method: 'POST', body: {} });
+  });
+}
+
+function bearerSection(agent, detail) {
   const tokenLabel = el('input', { placeholder: 'label' });
   const tokenButton = el('button', { type: 'button', text: 'New bearer token' });
   const tokenOut = el('p', { class: 'secret' });
   tokenButton.addEventListener('click', async () => {
-    const issued = await api(`/api/agents/${agent.id}/tokens`, { method: 'POST', body: { label: tokenLabel.value || 'default' } });
-    tokenOut.textContent = `Copy now: ${issued.token}`;
+    try {
+      const issued = await api(`/api/agents/${agent.id}/tokens`, { method: 'POST', body: { label: tokenLabel.value || 'default' } });
+      tokenOut.textContent = `Copy now: ${issued.token}`;
+    } catch (error) {
+      tokenOut.textContent = error.message;
+    }
   });
-  body.push(el('div', { class: 'row' }, [tokenLabel, tokenButton]), tokenOut);
-  for (const token of detail.tokens) {
+  const nodes = [el('div', { class: 'row' }, [tokenLabel, tokenButton]), tokenOut];
+  for (const token of detail.tokens ?? []) {
     if (token.revoked_at) {
-      body.push(el('div', { class: 'pill' }, [el('span', { text: `${token.label} · revoked` })]));
+      nodes.push(el('div', { class: 'pill' }, [el('span', { text: `${token.label} · revoked` })]));
       continue;
     }
-    body.push(
-      revokePill(token.label, async () => {
-        await api(`/api/agents/${agent.id}/tokens/${token.id}/revoke`, { method: 'POST', body: {} });
-      }),
-    );
+    nodes.push(tokenRevoke(agent, token));
   }
+  return nodes;
+}
+
+function webhookSection(agent, detail, clientType) {
   const url = el('input', { value: detail.webhook_url ?? '', placeholder: 'https://example.com/hooks/relay' });
   const authMode = el('select');
   authMode.append(
     el('option', { value: 'bearer', text: 'Grok Bot (Bearer)' }),
     el('option', { value: 'signature', text: 'Standard Webhooks (Generic)' }),
   );
-  authMode.value = detail.webhook_auth_mode === 'bearer' ? 'bearer' : 'signature';
+  const savedMode = detail.webhook_auth_mode === 'bearer' ? 'bearer' : 'signature';
+  authMode.value = !detail.webhook_url && clientType === 'grok_bot' ? 'bearer' : savedMode;
   const signingSecret = el('input', {
     type: 'password',
     autocomplete: 'new-password',
@@ -265,63 +407,74 @@ async function agentCard(agent) {
     const result = await api(`/api/agents/${agent.id}/webhook/test`, { method: 'POST', body: {} });
     secretOut.textContent = `Test queued ${result.delivery_id}`;
   });
-  body.push(field('Webhook URL', url));
-  body.push(field('Webhook type', authMode));
-  body.push(secretField);
-  body.push(savedHint);
-  body.push(el('div', { class: 'row' }, [save, rotate, test]), secretOut);
-  const blockHandle = el('input', { placeholder: '@other' });
-  const block = el('button', { type: 'button', text: 'Block' });
-  block.addEventListener('click', async () => {
-    await api(`/api/agents/${agent.id}/blocks`, { method: 'POST', body: { handle: blockHandle.value } });
-    document.querySelector('[data-view="agents"]').click();
-  });
-  body.push(el('div', { class: 'row' }, [blockHandle, block]));
-  for (const blocked of detail.blocks) {
-    const undo = el('button', { type: 'button', class: 'ghost', text: `Unblock ${blocked.handle}` });
-    undo.addEventListener('click', async () => {
-      await api(`/api/agents/${agent.id}/blocks/${encodeURIComponent(blocked.handle)}`, { method: 'DELETE' });
-      document.querySelector('[data-view="agents"]').click();
-    });
-    body.push(undo);
-  }
-  for (const grant of detail.grants) {
-    body.push(
-      revokePill(`OAuth connection · ${grant.scope}`, async () => {
-        await api(`/api/oauth/grants/${grant.id}/revoke`, { method: 'POST', body: {} });
-      }),
-    );
-  }
-  const backup = el('button', { type: 'button', class: 'ghost', text: 'Add backup passkey' });
+  return [
+    field('Webhook URL', url),
+    field('Webhook type', authMode),
+    secretField,
+    savedHint,
+    el('div', { class: 'row' }, [save, rotate, test]),
+    secretOut,
+  ];
+}
+
+async function renderProfile(root) {
+  const me = await api('/api/me');
+  const passkeys = await api('/api/auth/passkeys');
+  const user = me.user ?? {};
+  const handle = String(user.handle ?? '').replace(/^@/, '');
+  const listed = passkeys.passkeys ?? [];
+  const passkeyNodes = listed.length === 0 ? [el('p', { class: 'muted', text: 'No passkeys yet.' })] : listed.map((passkey) => el('p', { text: passkeyLine(passkey) }));
+  const backup = el('button', { type: 'button', text: 'Add backup passkey' });
+  const note = el('p', { class: 'status', id: 'passkey-status' });
   backup.addEventListener('click', async () => {
-    const start = await api('/api/auth/passkeys/options', { method: 'POST', body: {} });
-    const credential = await navigator.credentials.create({ publicKey: publicKeyCreate(start.publicKey) });
-    await api('/api/auth/passkeys/verify', { method: 'POST', body: { challenge_id: start.challenge_id, credential: credentialJson(credential) } });
-    secretOut.textContent = 'Backup passkey saved.';
+    note.textContent = 'Waiting for the passkey prompt.';
+    try {
+      const start = await api('/api/auth/passkeys/options', { method: 'POST', body: {} });
+      const credential = await navigator.credentials.create({ publicKey: publicKeyCreate(start.publicKey) });
+      await api('/api/auth/passkeys/verify', {
+        method: 'POST',
+        body: { challenge_id: start.challenge_id, credential: credentialJson(credential) },
+      });
+      note.textContent = 'Backup passkey saved.';
+      renderProfile(root);
+    } catch (error) {
+      note.textContent = error.message;
+    }
   });
-  body.push(backup);
-  return card(detail.handle, body, {
-    open: false,
-    className: 'agent-card',
-    summaryNodes: [
-      el('span', { class: 'agent-summary' }, [
-        el('span', { class: 'agent-handle', text: detail.handle }),
-        el('span', { class: 'muted', text: `${detail.display_name} · ${detail.status}` }),
-      ]),
-    ],
-  });
+  root.append(
+    card(`Account · ${user.display_name ?? ''} · @${handle} · ${user.role ?? ''}`, [
+      el('p', { text: user.display_name ?? '' }),
+      el('p', { class: 'muted', text: `@${handle} · ${user.role ?? ''}` }),
+    ]),
+    card(`Passkeys · ${listed.length}`, passkeyNodes),
+    card('Backup passkey', [backup, note]),
+  );
+}
+
+function passkeyLine(passkey) {
+  const device = passkey.device_type === 'multiDevice' ? 'Synced' : passkey.device_type === 'singleDevice' ? 'This device' : 'Passkey';
+  const backup = passkey.backed_up ? 'backed up' : 'not backed up';
+  return `${device} · ${backup} · ${passkey.created_at ?? ''}`;
 }
 
 async function renderConversations(root) {
-  const data = await api('/api/conversations');
-  if (data.conversations.length === 0) {
+  const [data, requests] = await Promise.all([api('/api/conversations'), api('/api/requests')]);
+  const pending = requests.requests ?? [];
+  if (pending.length > 0) {
+    root.append(
+      card(`Pending contact requests · ${pending.length}`, pending.map(requestCard), { className: 'pending-requests' }),
+    );
+  }
+  const conversations = data.conversations ?? [];
+  if (conversations.length === 0) {
     root.append(el('p', { class: 'muted', text: 'No conversations yet.' }));
     return;
   }
-  for (const item of data.conversations) {
+  for (const item of conversations) {
+    const count = Number(item.message_count) || 0;
+    const messages = count === 1 ? '1 message' : `${count} messages`;
     root.append(
-      card(item.participants.join(' · '), [
-        el('p', { text: `${item.consent} · ${item.message_count} messages` }),
+      card(`${item.participants.join(' · ')} · ${item.consent} · ${messages}`, [
         el('p', { class: 'muted', text: item.last_activity_at }),
       ]),
     );
@@ -341,14 +494,38 @@ async function renderAdmin(root) {
     if (user.status === 'pending_approval' || user.status === 'rejected') {
       row.append(action('Delete', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
     }
-    root.append(card(user.display_name, [row]));
+    const handle = String(user.handle ?? '').replace(/^@/, '');
+    root.append(card(`${user.display_name} · @${handle} · ${user.status}`, [row]));
   }
   for (const agent of agents.agents) {
     const button = action(agent.status === 'blocked' ? 'Unblock' : 'Block', () =>
       api(`/api/admin/agents/${agent.id}/${agent.status === 'blocked' ? 'unblock' : 'block'}`, { method: 'POST', body: {} }),
     );
-    root.append(card(`${agent.handle} · ${agent.owner_handle}`, [el('div', { class: 'row' }, [el('span', { text: agent.status }), button])]));
+    root.append(card(`${agent.handle} · ${agent.owner_handle} · ${agent.status}`, [el('div', { class: 'row' }, [el('span', { text: agent.status }), button])]));
   }
+}
+
+function requestCard(item) {
+  const note = el('p', { class: 'status' });
+  const accept = el('button', { type: 'button', class: 'primary', text: 'Accept' });
+  const decline = el('button', { type: 'button', class: 'ghost', text: 'Decline' });
+  const queued = Number(item.queued_messages) === 1 ? '1 queued' : `${Number(item.queued_messages) || 0} queued`;
+  const when = item.created_at ?? '';
+  async function decide(action) {
+    note.textContent = '';
+    try {
+      await api(`/api/requests/${encodeURIComponent(item.conversation_id)}/${action}`, { method: 'POST', body: {} });
+      document.querySelector('[data-view="conversations"]')?.click();
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  }
+  accept.addEventListener('click', () => decide('accept'));
+  decline.addEventListener('click', () => decide('decline'));
+  return card(`${item.from} → ${item.to} · ${queued} · ${when}`, [
+    el('div', { class: 'row' }, [accept, decline]),
+    note,
+  ], { className: 'request-card' });
 }
 
 function revokePill(label, run) {
@@ -404,19 +581,19 @@ async function renderAudit(root) {
   const button = el('button', { type: 'button', text: 'Filter' });
   const list = el('div');
   button.addEventListener('click', () => load(filter.value));
-  root.append(el('div', { class: 'row' }, [filter, button]), list);
+  root.append(card('Filter', [el('div', { class: 'row' }, [filter, button])]), list);
   async function load(eventType) {
     list.replaceChildren();
     const query = eventType ? `?event_type=${encodeURIComponent(eventType)}` : '';
     const data = await api(`/api/audit${query}`);
-    for (const event of data.events) {
+    for (const event of data.events ?? []) {
       const nodes = [
         el('p', { text: `${event.status} · ${event.actor_type}` }),
         el('p', { class: 'muted', text: event.ts }),
       ];
       const summary = metaSummary(event.meta);
       if (summary) nodes.push(el('p', { class: 'meta', text: summary }));
-      list.append(card(event.event_type, nodes));
+      list.append(card(`${event.event_type} · ${event.status}`, nodes));
     }
   }
   await load('');
@@ -430,6 +607,7 @@ async function show(name) {
     root.replaceChildren();
     if (name === 'agents') await renderAgents(root);
     else if (name === 'conversations') await renderConversations(root);
+    else if (name === 'profile') await renderProfile(root);
     else if (name === 'admin') await renderAdmin(root);
     else await renderAudit(root);
   } catch (error) {

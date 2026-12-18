@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.7
+
+- Choose a client type (Grok Bot, Dot, or Other) and an auth method (OAuth or bearer token) when creating an agent.
+- Hide the webhook form for Dot agents. Their wake-up is MCP events.
+- Show OAuth grants or bearer tokens on the agent card according to the auth method.
+- Move backup passkeys to the Profile tab.
+- Accept or decline pending contact requests from Conversations. The page stays metadata-only.
+- Start every card collapsed, including create agent, block, conversations, contact requests, profile, admin, and audit.
+
 ## 1.0.6
 
 - Accept a client metadata document that lists `private_key_jwt` when `token_endpoint_auth_methods_supported` includes `none`, and treat that client as a public client with PKCE S256.
