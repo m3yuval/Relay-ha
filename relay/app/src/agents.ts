@@ -1,0 +1,285 @@
+import { audit } from './audit.js';
+import type { SessionUser } from './auth.js';
+import type { Ctx } from './context.js';
+import { decryptString, encryptString } from './crypto.js';
+import { all, get, int, maybeBlob, maybeInt, run, text } from './db.js';
+import { AppError } from './errors.js';
+import { atHandle, iso, newId, newToken, sha256Hex, tokenHint } from './ids.js';
+import { consume } from './rate.js';
+import { assessDestination } from './ssrf.js';
+import { normalizeDisplayName, normalizeHandle, normalizeLabel } from './validate.js';
+import { enqueueWake, generateWhsec, type Wake } from './webhooks.js';
+
+export type AgentRow = {
+  id: string;
+  ownerUserId: string;
+  handle: string;
+  displayName: string;
+  discoverable: boolean;
+  status: string;
+};
+
+export function createAgent(ctx: Ctx, user: SessionUser, input: { handle: string; displayName: string; discoverable: boolean }): AgentRow {
+  const handle = normalizeHandle(input.handle);
+  const displayName = normalizeDisplayName(input.displayName);
+  if (!handle || !displayName) throw new AppError(400, 'invalid_agent', 'Handle or display name is invalid.');
+  const count = get(ctx.db, 'SELECT COUNT(*) AS n FROM agents WHERE owner_user_id = ?', user.id);
+  if (count && Number(count.n) >= 20) throw new AppError(409, 'agent_limit', 'This account already has 20 agents.');
+  if (get(ctx.db, 'SELECT id FROM agents WHERE handle = ?', handle)) throw new AppError(409, 'handle_taken', 'That agent handle is taken.');
+  const now = Date.now();
+  const id = newId('agt');
+  try {
+    run(
+      ctx.db,
+      `INSERT INTO agents (id, owner_user_id, handle, display_name, discoverable, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+      id,
+      user.id,
+      handle,
+      displayName,
+      input.discoverable ? 1 : 0,
+      now,
+      now,
+    );
+  } catch (error) {
+    if (String(error).includes('UNIQUE')) throw new AppError(409, 'handle_taken', 'That agent handle is taken.');
+    throw error;
+  }
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'agent',
+    targetId: id,
+    eventType: 'agent.created',
+    status: 'ok',
+    meta: { discoverable: input.discoverable },
+  });
+  return { id, ownerUserId: user.id, handle, displayName, discoverable: input.discoverable, status: 'active' };
+}
+
+export function listOwnedAgents(ctx: Ctx, userId: string) {
+  return all(ctx.db, 'SELECT * FROM agents WHERE owner_user_id = ? ORDER BY created_at', userId).map(summary);
+}
+
+export function getOwnedAgent(ctx: Ctx, userId: string, agentId: string): AgentRow {
+  const row = get(ctx.db, 'SELECT * FROM agents WHERE id = ? AND owner_user_id = ?', agentId, userId);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  return summary(row);
+}
+
+export function agentDetail(ctx: Ctx, userId: string, agentId: string) {
+  const row = get(ctx.db, 'SELECT * FROM agents WHERE id = ? AND owner_user_id = ?', agentId, userId);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  const tokens = all(
+    ctx.db,
+    'SELECT id, label, token_hint, created_at, revoked_at, last_used_at FROM agent_tokens WHERE agent_id = ? ORDER BY created_at DESC',
+    agentId,
+  ).map((token) => ({
+    id: text(token, 'id'),
+    label: text(token, 'label'),
+    hint: text(token, 'token_hint'),
+    created_at: iso(int(token, 'created_at')),
+    revoked_at: maybeInt(token, 'revoked_at') ? iso(int(token, 'revoked_at')) : null,
+    last_used_at: maybeInt(token, 'last_used_at') ? iso(int(token, 'last_used_at')) : null,
+  }));
+  const blocks = all(
+    ctx.db,
+    `SELECT b.blocked_agent_id, a.handle FROM blocks b JOIN agents a ON a.id = b.blocked_agent_id
+     WHERE b.blocker_agent_id = ? ORDER BY a.handle`,
+    agentId,
+  ).map((block) => ({ id: text(block, 'blocked_agent_id'), handle: atHandle(text(block, 'handle')) }));
+  const grants = all(
+    ctx.db,
+    `SELECT id, client_id, scope, created_at, revoked_at FROM oauth_grants WHERE agent_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`,
+    agentId,
+  ).map((grant) => ({
+    id: text(grant, 'id'),
+    client_id: text(grant, 'client_id'),
+    scope: text(grant, 'scope'),
+    created_at: iso(int(grant, 'created_at')),
+  }));
+  let webhookUrl: string | null = null;
+  const urlBlob = maybeBlob(row, 'webhook_url_enc');
+  if (urlBlob) {
+    try {
+      webhookUrl = decryptString(ctx.masterKey, urlBlob);
+    } catch {
+      webhookUrl = null;
+    }
+  }
+  return {
+    ...publicAgent(summary(row)),
+    webhook_url: webhookUrl,
+    webhook_secret_set: maybeBlob(row, 'webhook_secret_enc') !== null,
+    tokens,
+    blocks,
+    grants,
+  };
+}
+
+export function issueToken(ctx: Ctx, user: SessionUser, agentId: string, labelInput: unknown) {
+  getOwnedAgent(ctx, user.id, agentId);
+  const label = normalizeLabel(labelInput ?? 'default');
+  if (!label) throw new AppError(400, 'invalid_label', 'Token label must be 1 to 40 characters.');
+  const active = get(ctx.db, 'SELECT COUNT(*) AS n FROM agent_tokens WHERE agent_id = ? AND revoked_at IS NULL', agentId);
+  if (active && Number(active.n) >= 10) throw new AppError(409, 'token_limit', 'Revoke an existing token first.');
+  const token = newToken('rly_ag_');
+  const id = newId('atk');
+  const now = Date.now();
+  run(
+    ctx.db,
+    `INSERT INTO agent_tokens (id, agent_id, token_hash, token_hint, label, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    id,
+    agentId,
+    sha256Hex(token),
+    tokenHint(token),
+    label,
+    now,
+  );
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'token',
+    targetId: id,
+    eventType: 'token.issued',
+    status: 'ok',
+  });
+  return { id, token, hint: tokenHint(token), label, created_at: iso(now) };
+}
+
+export function revokeToken(ctx: Ctx, user: SessionUser, agentId: string, tokenId: string): void {
+  getOwnedAgent(ctx, user.id, agentId);
+  const row = get(ctx.db, 'SELECT id, revoked_at FROM agent_tokens WHERE id = ? AND agent_id = ?', tokenId, agentId);
+  if (!row) throw new AppError(404, 'not_found', 'Token not found.');
+  if (!maybeInt(row, 'revoked_at')) {
+    run(ctx.db, 'UPDATE agent_tokens SET revoked_at = ? WHERE id = ?', Date.now(), tokenId);
+    audit(ctx.db, {
+      actorType: 'user',
+      actorId: user.id,
+      targetType: 'token',
+      targetId: tokenId,
+      eventType: 'token.revoked',
+      status: 'ok',
+    });
+  }
+}
+
+export async function setWebhook(ctx: Ctx, user: SessionUser, agentId: string, urlInput: unknown) {
+  getOwnedAgent(ctx, user.id, agentId);
+  if (urlInput === null || urlInput === '') {
+    run(ctx.db, 'UPDATE agents SET webhook_url_enc = NULL, webhook_secret_enc = NULL, updated_at = ? WHERE id = ?', Date.now(), agentId);
+    audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.configured', status: 'cleared' });
+    return { url: null, secret: null };
+  }
+  if (typeof urlInput !== 'string') throw new AppError(400, 'invalid_url', 'Webhook URL is invalid.');
+  const assessment = await assessDestination(urlInput, {
+    allowPrivate: ctx.config.allowPrivateWebhooks,
+    requireHttps: !ctx.config.allowPrivateWebhooks,
+  });
+  if (!assessment.ok) throw new AppError(400, assessment.reason, 'Webhook URL is not allowed.');
+  const existing = get(ctx.db, 'SELECT webhook_secret_enc FROM agents WHERE id = ?', agentId);
+  let secret: string | null = null;
+  let secretEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
+  if (!secretEnc) {
+    secret = generateWhsec();
+    secretEnc = encryptString(ctx.masterKey, secret);
+  }
+  run(
+    ctx.db,
+    'UPDATE agents SET webhook_url_enc = ?, webhook_secret_enc = ?, updated_at = ? WHERE id = ?',
+    encryptString(ctx.masterKey, assessment.url.toString()),
+    secretEnc,
+    Date.now(),
+    agentId,
+  );
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'agent',
+    targetId: agentId,
+    eventType: 'webhook.configured',
+    status: 'ok',
+    meta: { host: assessment.url.hostname },
+  });
+  return { url: assessment.url.toString(), secret };
+}
+
+export function rotateWebhookSecret(ctx: Ctx, user: SessionUser, agentId: string): { secret: string } {
+  const row = get(ctx.db, 'SELECT webhook_url_enc FROM agents WHERE id = ? AND owner_user_id = ?', agentId, user.id);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  if (!maybeBlob(row, 'webhook_url_enc')) throw new AppError(409, 'webhook_missing', 'Set a webhook URL first.');
+  const secret = generateWhsec();
+  run(ctx.db, 'UPDATE agents SET webhook_secret_enc = ?, updated_at = ? WHERE id = ?', encryptString(ctx.masterKey, secret), Date.now(), agentId);
+  audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.configured', status: 'rotated' });
+  return { secret };
+}
+
+export function testWebhook(ctx: Ctx, user: SessionUser, agentId: string): { delivery_id: string } {
+  const row = get(ctx.db, 'SELECT handle, webhook_url_enc FROM agents WHERE id = ? AND owner_user_id = ?', agentId, user.id);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  if (!maybeBlob(row, 'webhook_url_enc')) throw new AppError(409, 'webhook_missing', 'Set a webhook URL first.');
+  if (!consume(ctx, `webhook-test:${agentId}`, ctx.config.limits.webhookTestPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many webhook tests.');
+  }
+  const wake: Wake = {
+    eventId: newId('evt'),
+    type: 'webhook.test',
+    messageId: null,
+    conversationId: null,
+    fromHandle: null,
+    toHandle: atHandle(text(row, 'handle')),
+    consent: null,
+  };
+  enqueueWake(ctx, agentId, wake);
+  const delivery = get(ctx.db, `SELECT id FROM webhook_deliveries WHERE agent_id = ? AND event_type = 'webhook.test' ORDER BY created_at DESC LIMIT 1`, agentId);
+  audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.tested', status: 'queued' });
+  ctx.worker.kick();
+  return { delivery_id: delivery ? text(delivery, 'id') : '' };
+}
+
+export function setAdminAgentStatus(ctx: Ctx, admin: SessionUser, agentId: string, blocked: boolean): void {
+  const row = get(ctx.db, 'SELECT id, status FROM agents WHERE id = ?', agentId);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  const status = blocked ? 'blocked' : 'active';
+  run(ctx.db, 'UPDATE agents SET status = ?, updated_at = ? WHERE id = ?', status, Date.now(), agentId);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: admin.id,
+    targetType: 'agent',
+    targetId: agentId,
+    eventType: blocked ? 'agent.blocked' : 'agent.unblocked',
+    status: 'ok',
+    meta: { scope: 'admin' },
+  });
+}
+
+export function listAllAgents(ctx: Ctx) {
+  return all(
+    ctx.db,
+    `SELECT a.*, u.handle AS owner_handle FROM agents a JOIN users u ON u.id = a.owner_user_id ORDER BY a.created_at`,
+  ).map((row) => ({
+    ...publicAgent(summary(row)),
+    owner_handle: atHandle(text(row, 'owner_handle')),
+  }));
+}
+
+export function publicAgent(agent: AgentRow) {
+  return {
+    id: agent.id,
+    handle: atHandle(agent.handle),
+    display_name: agent.displayName,
+    discoverable: agent.discoverable,
+    status: agent.status,
+  };
+}
+
+function summary(row: Record<string, import('node:sqlite').SQLOutputValue>): AgentRow {
+  return {
+    id: text(row, 'id'),
+    ownerUserId: text(row, 'owner_user_id'),
+    handle: text(row, 'handle'),
+    displayName: text(row, 'display_name'),
+    discoverable: int(row, 'discoverable') === 1,
+    status: text(row, 'status'),
+  };
+}

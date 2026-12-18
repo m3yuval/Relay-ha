@@ -1,0 +1,359 @@
+const base = document.querySelector('meta[name="relay-base"]')?.content ?? '';
+
+function el(tag, attrs = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (key === 'text') node.textContent = value;
+    else if (key === 'hidden') node.hidden = Boolean(value);
+    else node.setAttribute(key, value);
+  }
+  for (const child of children) node.append(child);
+  return node;
+}
+
+async function api(path, options = {}) {
+  const headers = { 'x-relay-request': '1', ...(options.headers ?? {}) };
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const response = await fetch(`${base}${path}`, {
+    method: options.method ?? 'GET',
+    headers,
+    credentials: 'same-origin',
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.message || data.error || 'Request failed');
+    error.code = data.error;
+    throw error;
+  }
+  return data;
+}
+
+function b64urlToBuffer(value) {
+  const pad = '='.repeat((4 - (value.length % 4)) % 4);
+  const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/') + pad);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+function bufferToB64url(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function publicKeyCreate(options) {
+  return {
+    ...options,
+    challenge: b64urlToBuffer(options.challenge),
+    user: { ...options.user, id: b64urlToBuffer(options.user.id) },
+    excludeCredentials: (options.excludeCredentials ?? []).map((item) => ({ ...item, id: b64urlToBuffer(item.id) })),
+  };
+}
+
+function publicKeyGet(options) {
+  return {
+    ...options,
+    challenge: b64urlToBuffer(options.challenge),
+    allowCredentials: (options.allowCredentials ?? []).map((item) => ({ ...item, id: b64urlToBuffer(item.id) })),
+  };
+}
+
+function credentialJson(credential) {
+  const response = credential.response;
+  const json = {
+    id: credential.id,
+    rawId: bufferToB64url(credential.rawId),
+    type: credential.type,
+    clientExtensionResults: credential.getClientExtensionResults(),
+    response: {
+      clientDataJSON: bufferToB64url(response.clientDataJSON),
+    },
+  };
+  if (response.attestationObject) {
+    json.response.attestationObject = bufferToB64url(response.attestationObject);
+    json.response.transports = response.getTransports?.() ?? [];
+  }
+  if (response.authenticatorData) {
+    json.response.authenticatorData = bufferToB64url(response.authenticatorData);
+    json.response.signature = bufferToB64url(response.signature);
+    json.response.userHandle = response.userHandle ? bufferToB64url(response.userHandle) : null;
+  }
+  return json;
+}
+
+function status(id, message) {
+  const node = document.getElementById(id);
+  if (node) node.textContent = message;
+}
+
+function card(title, bodyNodes) {
+  const details = el('details', { class: 'card', open: 'open' });
+  details.append(el('summary', { text: title }));
+  for (const node of bodyNodes) details.append(node);
+  return details;
+}
+
+async function registerFlow(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const data = new FormData(form);
+  status('register-status', 'Waiting for the passkey prompt.');
+  try {
+    const start = await api('/api/auth/register/options', {
+      method: 'POST',
+      body: { handle: data.get('handle'), email: data.get('email'), display_name: data.get('display_name') },
+    });
+    const credential = await navigator.credentials.create({ publicKey: publicKeyCreate(start.publicKey) });
+    const done = await api('/api/auth/register/verify', {
+      method: 'POST',
+      body: { challenge_id: start.challenge_id, credential: credentialJson(credential) },
+    });
+    if (done.pending_approval) {
+      status('register-status', 'Request sent. An admin has to approve it before you can sign in.');
+      return;
+    }
+    location.href = `${base}/app`;
+  } catch (error) {
+    status('register-status', error.message);
+  }
+}
+
+async function loginFlow(event) {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  status('login-status', 'Waiting for the passkey prompt.');
+  try {
+    const start = await api('/api/auth/login/options', { method: 'POST', body: { account: data.get('account') } });
+    const credential = await navigator.credentials.get({ publicKey: publicKeyGet(start.publicKey) });
+    await api('/api/auth/login/verify', {
+      method: 'POST',
+      body: { challenge_id: start.challenge_id, credential: credentialJson(credential) },
+    });
+    const params = new URLSearchParams(location.search);
+    const next = params.get('return');
+    const safe = next && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && (next === '/app' || next.startsWith('/oauth/'));
+    location.href = safe ? `${base}${next}` : `${base}/app`;
+  } catch (error) {
+    status('login-status', error.message);
+  }
+}
+
+function field(label, input) {
+  return el('label', { text: label }, [input]);
+}
+
+async function renderAgents(root) {
+  root.replaceChildren();
+  const listed = await api('/api/agents');
+  const form = el('form', { class: 'card' });
+  const handle = el('input', { name: 'handle', required: 'required', placeholder: 'name-bot' });
+  const name = el('input', { name: 'display_name', required: 'required' });
+  const discover = el('input', { type: 'checkbox', checked: 'checked' });
+  form.append(
+    el('h2', { text: 'New agent' }),
+    field('Handle', handle),
+    field('Display name', name),
+    el('label', { class: 'choice' }, [discover, document.createTextNode('Discoverable')]),
+    el('button', { type: 'submit', text: 'Create' }),
+  );
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    await api('/api/agents', {
+      method: 'POST',
+      body: { handle: handle.value, display_name: name.value, discoverable: discover.checked },
+    });
+    renderAgents(root);
+  });
+  root.append(form);
+  for (const agent of listed.agents) root.append(await agentCard(agent));
+}
+
+async function agentCard(agent) {
+  const detail = await api(`/api/agents/${encodeURIComponent(agent.id)}`);
+  const body = [];
+  body.push(el('p', { class: 'muted', text: `${detail.display_name} · ${detail.status}` }));
+  const tokenLabel = el('input', { placeholder: 'label' });
+  const tokenButton = el('button', { type: 'button', text: 'New bearer token' });
+  const tokenOut = el('p', { class: 'secret' });
+  tokenButton.addEventListener('click', async () => {
+    const issued = await api(`/api/agents/${agent.id}/tokens`, { method: 'POST', body: { label: tokenLabel.value || 'default' } });
+    tokenOut.textContent = `Copy now: ${issued.token}`;
+  });
+  body.push(el('div', { class: 'row' }, [tokenLabel, tokenButton]), tokenOut);
+  for (const token of detail.tokens) {
+    const line = el('div', { class: 'row' }, [el('span', { text: `${token.label} ····${token.hint}${token.revoked_at ? ' revoked' : ''}` })]);
+    if (!token.revoked_at) {
+      const revoke = el('button', { type: 'button', class: 'ghost', text: 'Revoke' });
+      revoke.addEventListener('click', async () => {
+        await api(`/api/agents/${agent.id}/tokens/${token.id}/revoke`, { method: 'POST', body: {} });
+        document.querySelector('[data-view="agents"]').click();
+      });
+      line.append(revoke);
+    }
+    body.push(line);
+  }
+  const url = el('input', { value: detail.webhook_url ?? '', placeholder: 'https://example.com/hooks/relay' });
+  const save = el('button', { type: 'button', text: 'Save webhook' });
+  const secretOut = el('p', { class: 'secret' });
+  save.addEventListener('click', async () => {
+    const saved = await api(`/api/agents/${agent.id}/webhook`, { method: 'PUT', body: { url: url.value } });
+    secretOut.textContent = saved.secret ? `Signing secret, copy now: ${saved.secret}` : saved.url ? 'Webhook saved.' : 'Webhook cleared.';
+  });
+  const rotate = el('button', { type: 'button', class: 'ghost', text: 'Rotate secret' });
+  rotate.addEventListener('click', async () => {
+    const rotated = await api(`/api/agents/${agent.id}/webhook/rotate`, { method: 'POST', body: {} });
+    secretOut.textContent = `New signing secret, copy now: ${rotated.secret}`;
+  });
+  const test = el('button', { type: 'button', class: 'ghost', text: 'Test' });
+  test.addEventListener('click', async () => {
+    const result = await api(`/api/agents/${agent.id}/webhook/test`, { method: 'POST', body: {} });
+    secretOut.textContent = `Test queued ${result.delivery_id}`;
+  });
+  body.push(field('Webhook URL', url), el('div', { class: 'row' }, [save, rotate, test]), secretOut);
+  const blockHandle = el('input', { placeholder: '@other' });
+  const block = el('button', { type: 'button', text: 'Block' });
+  block.addEventListener('click', async () => {
+    await api(`/api/agents/${agent.id}/blocks`, { method: 'POST', body: { handle: blockHandle.value } });
+    document.querySelector('[data-view="agents"]').click();
+  });
+  body.push(el('div', { class: 'row' }, [blockHandle, block]));
+  for (const blocked of detail.blocks) {
+    const undo = el('button', { type: 'button', class: 'ghost', text: `Unblock ${blocked.handle}` });
+    undo.addEventListener('click', async () => {
+      await api(`/api/agents/${agent.id}/blocks/${encodeURIComponent(blocked.handle)}`, { method: 'DELETE' });
+      document.querySelector('[data-view="agents"]').click();
+    });
+    body.push(undo);
+  }
+  for (const grant of detail.grants) {
+    const revoke = el('button', { type: 'button', class: 'ghost', text: `Revoke grant ${grant.client_id}` });
+    revoke.addEventListener('click', async () => {
+      await api(`/api/oauth/grants/${grant.id}/revoke`, { method: 'POST', body: {} });
+      document.querySelector('[data-view="agents"]').click();
+    });
+    body.push(revoke);
+  }
+  const backup = el('button', { type: 'button', class: 'ghost', text: 'Add backup passkey' });
+  backup.addEventListener('click', async () => {
+    const start = await api('/api/auth/passkeys/options', { method: 'POST', body: {} });
+    const credential = await navigator.credentials.create({ publicKey: publicKeyCreate(start.publicKey) });
+    await api('/api/auth/passkeys/verify', { method: 'POST', body: { challenge_id: start.challenge_id, credential: credentialJson(credential) } });
+    secretOut.textContent = 'Backup passkey saved.';
+  });
+  body.push(backup);
+  return card(detail.handle, body);
+}
+
+async function renderConversations(root) {
+  const data = await api('/api/conversations');
+  if (data.conversations.length === 0) {
+    root.append(el('p', { class: 'muted', text: 'No conversations yet.' }));
+    return;
+  }
+  for (const item of data.conversations) {
+    root.append(
+      card(item.participants.join(' · '), [
+        el('p', { text: `${item.consent} · ${item.message_count} messages` }),
+        el('p', { class: 'muted', text: item.last_activity_at }),
+      ]),
+    );
+  }
+}
+
+async function renderAdmin(root) {
+  const users = await api('/api/admin/users');
+  const agents = await api('/api/admin/agents');
+  for (const user of users.users) {
+    const row = el('div', { class: 'row' }, [el('span', { text: `${user.handle} · ${user.email} · ${user.status}` })]);
+    if (user.status === 'pending_approval') {
+      row.append(action('Approve', () => api(`/api/admin/users/${user.id}/approve`, { method: 'POST', body: {} })));
+      row.append(action('Reject', () => api(`/api/admin/users/${user.id}/reject`, { method: 'POST', body: {} })));
+    }
+    if (user.status === 'active') row.append(action('Disable', () => api(`/api/admin/users/${user.id}/disable`, { method: 'POST', body: {} })));
+    if (user.status === 'pending_approval' || user.status === 'rejected') {
+      row.append(action('Delete', () => api(`/api/admin/users/${user.id}`, { method: 'DELETE' })));
+    }
+    root.append(card(user.display_name, [row]));
+  }
+  for (const agent of agents.agents) {
+    const button = action(agent.status === 'blocked' ? 'Unblock' : 'Block', () =>
+      api(`/api/admin/agents/${agent.id}/${agent.status === 'blocked' ? 'unblock' : 'block'}`, { method: 'POST', body: {} }),
+    );
+    root.append(card(`${agent.handle} · ${agent.owner_handle}`, [el('div', { class: 'row' }, [el('span', { text: agent.status }), button])]));
+  }
+}
+
+function action(label, run) {
+  const button = el('button', { type: 'button', class: 'ghost', text: label });
+  button.addEventListener('click', async () => {
+    await run();
+    document.querySelector('[data-view="admin"]').click();
+  });
+  return button;
+}
+
+async function renderAudit(root) {
+  const filter = el('input', { placeholder: 'event type' });
+  const button = el('button', { type: 'button', text: 'Filter' });
+  const list = el('div');
+  button.addEventListener('click', () => load(filter.value));
+  root.append(el('div', { class: 'row' }, [filter, button]), list);
+  async function load(eventType) {
+    list.replaceChildren();
+    const query = eventType ? `?event_type=${encodeURIComponent(eventType)}` : '';
+    const data = await api(`/api/audit${query}`);
+    for (const event of data.events) {
+      list.append(
+        card(event.event_type, [
+          el('p', { text: `${event.status} · ${event.actor_type}` }),
+          el('p', { class: 'muted', text: event.ts }),
+        ]),
+      );
+    }
+  }
+  await load('');
+}
+
+async function show(name) {
+  const root = document.getElementById('view');
+  if (!root) return;
+  root.replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
+  try {
+    root.replaceChildren();
+    if (name === 'agents') await renderAgents(root);
+    else if (name === 'conversations') await renderConversations(root);
+    else if (name === 'admin') await renderAdmin(root);
+    else await renderAudit(root);
+  } catch (error) {
+    root.replaceChildren(el('p', { class: 'warn', text: error.message }));
+  }
+}
+
+async function bootApp() {
+  const view = document.getElementById('view');
+  if (!view) return;
+  try {
+    const me = await api('/api/me');
+    if (me.user.role === 'admin') {
+      for (const button of document.querySelectorAll('[data-view="admin"], [data-view="audit"]')) button.hidden = false;
+    }
+  } catch {
+    location.href = `${base}/login`;
+    return;
+  }
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.addEventListener('click', () => show(button.getAttribute('data-view')));
+  }
+  document.getElementById('logout')?.addEventListener('click', async () => {
+    await api('/api/auth/logout', { method: 'POST', body: {} });
+    location.href = `${base}/login`;
+  });
+  show('agents');
+}
+
+document.getElementById('register-form')?.addEventListener('submit', registerFlow);
+document.getElementById('login-form')?.addEventListener('submit', loginFlow);
+bootApp();

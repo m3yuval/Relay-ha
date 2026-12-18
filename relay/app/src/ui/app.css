@@ -1,0 +1,62 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f1ea;
+  --ink: #1c1915;
+  --muted: #5e584f;
+  --line: #ddd6c8;
+  --card: #fffdf8;
+  --accent: #0f6e56;
+  --warn: #8a4b08;
+  font-family: "Iowan Old Style", Palatino, Georgia, serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161411;
+    --ink: #f3efe6;
+    --muted: #b7b0a4;
+    --line: #3a342c;
+    --card: #221e19;
+    --accent: #7dcea0;
+    --warn: #f0b56a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+.shell { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+.mark { letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.75rem; margin: 0; }
+h1, h2 { font-weight: 500; margin: 0.2rem 0 0.8rem; }
+.bar { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
+.tabs { display: flex; gap: 0.4rem; flex: 1; }
+button, .ghost {
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+}
+button[type="submit"], button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+.card, details.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  padding: 0.9rem 1rem;
+  margin: 0.7rem 0;
+}
+label { display: grid; gap: 0.25rem; margin: 0.55rem 0; font-size: 0.95rem; }
+label.choice { display: flex; align-items: center; gap: 0.45rem; }
+input, select {
+  font: inherit;
+  padding: 0.45rem 0.55rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+}
+.hint, .status, .muted { color: var(--muted); font-size: 0.92rem; }
+.warn { color: var(--warn); }
+.row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+code { font-family: ui-monospace, monospace; font-size: 0.88em; }
+.secret { word-break: break-all; }
+a { color: inherit; }

@@ -1,0 +1,475 @@
+import {
+  generateAuthenticationOptions,
+  generateRegistrationOptions,
+  verifyAuthenticationResponse,
+  verifyRegistrationResponse,
+} from '@simplewebauthn/server';
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
+import type { FastifyRequest } from 'fastify';
+import { audit } from './audit.js';
+import type { Ctx } from './context.js';
+import { all, blob, get, int, maybeText, run, text, transaction } from './db.js';
+import { AppError } from './errors.js';
+import { newId, newToken, sha256Hex } from './ids.js';
+import { resolveWebAuthn } from './origin.js';
+import { clientKey, consume } from './rate.js';
+import { normalizeDisplayName, normalizeEmail, normalizeHandle } from './validate.js';
+
+export type SessionUser = {
+  id: string;
+  handle: string;
+  email: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  status: string;
+};
+
+const CHALLENGE_TTL = 5 * 60 * 1000;
+const SESSION_TTL = 14 * 24 * 60 * 60 * 1000;
+
+function cleanupChallenges(ctx: Ctx): void {
+  run(ctx.db, 'DELETE FROM webauthn_challenges WHERE expires_at < ?', Date.now());
+}
+
+export function needsAdmin(ctx: Ctx): boolean {
+  const row = get(ctx.db, 'SELECT COUNT(*) AS n FROM users');
+  return !row || Number(row.n) === 0;
+}
+
+export async function registrationOptions(
+  ctx: Ctx,
+  req: FastifyRequest,
+  input: { handle: string; email: string; displayName: string },
+): Promise<{ challengeId: string; publicKey: Awaited<ReturnType<typeof generateRegistrationOptions>> }> {
+  if (!consume(ctx, `register:${clientKey(req.ip)}`, ctx.config.limits.registerPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many registration attempts.');
+  }
+  const handle = normalizeHandle(input.handle);
+  const email = normalizeEmail(input.email);
+  const displayName = normalizeDisplayName(input.displayName);
+  if (!handle || !email || !displayName) throw new AppError(400, 'invalid_account', 'Handle, email, or display name is invalid.');
+  if (get(ctx.db, 'SELECT id FROM users WHERE handle = ?', handle)) throw new AppError(409, 'handle_taken', 'That handle is already registered.');
+  if (get(ctx.db, 'SELECT id FROM users WHERE email = ?', email)) throw new AppError(409, 'email_taken', 'That email is already registered.');
+  const { origin, rpId } = resolveWebAuthn(req, ctx.config);
+  const userId = newId('usr');
+  const options = await generateRegistrationOptions({
+    rpName: ctx.config.rpName,
+    rpID: rpId,
+    userName: email,
+    userID: Buffer.from(userId),
+    userDisplayName: displayName,
+    attestationType: 'none',
+    authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+  });
+  cleanupChallenges(ctx);
+  const challengeId = newId('wac');
+  run(
+    ctx.db,
+    `INSERT INTO webauthn_challenges (id, user_id, purpose, challenge, rp_id, origin, payload_json, expires_at, created_at)
+     VALUES (?, NULL, 'register', ?, ?, ?, ?, ?, ?)`,
+    challengeId,
+    options.challenge,
+    rpId,
+    origin,
+    JSON.stringify({ userId, handle, email, displayName }),
+    Date.now() + CHALLENGE_TTL,
+    Date.now(),
+  );
+  return { challengeId, publicKey: options };
+}
+
+export async function registrationVerify(
+  ctx: Ctx,
+  _req: FastifyRequest,
+  challengeId: string,
+  credential: RegistrationResponseJSON,
+): Promise<{ user: SessionUser; sessionToken?: string }> {
+  const row = takeChallenge(ctx, challengeId, 'register');
+  if (!row) throw new AppError(400, 'challenge_expired', 'Registration expired. Start again.');
+  const payload = JSON.parse(text(row, 'payload_json')) as {
+    userId: string;
+    handle: string;
+    email: string;
+    displayName: string;
+  };
+  let verified;
+  try {
+    verified = await verifyRegistrationResponse({
+      response: credential,
+      expectedChallenge: text(row, 'challenge'),
+      expectedOrigin: text(row, 'origin'),
+      expectedRPID: text(row, 'rp_id'),
+      requireUserVerification: true,
+    });
+  } catch {
+    throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  }
+  if (!verified.verified) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  const info = verified.registrationInfo;
+  const now = Date.now();
+  let created: { role: 'admin' | 'user'; status: string };
+  try {
+    created = transaction(ctx.db, () => {
+    const count = get(ctx.db, 'SELECT COUNT(*) AS n FROM users');
+    const first = !count || Number(count.n) === 0;
+    const role = first ? 'admin' : 'user';
+    const status = first ? 'active' : 'pending_approval';
+    run(
+      ctx.db,
+      `INSERT INTO users (id, handle, email, display_name, role, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      payload.userId,
+      payload.handle,
+      payload.email,
+      payload.displayName,
+      role,
+      status,
+      now,
+      now,
+    );
+    run(
+      ctx.db,
+      `INSERT INTO webauthn_credentials (
+        id, user_id, credential_id, public_key, counter, transports, rp_id, device_type, backed_up, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      newId('wcr'),
+      payload.userId,
+      info.credential.id,
+      Buffer.from(info.credential.publicKey),
+      info.credential.counter,
+      credential.response.transports?.join(',') ?? null,
+      text(row, 'rp_id'),
+      info.credentialDeviceType,
+      info.credentialBackedUp ? 1 : 0,
+      now,
+    );
+    audit(ctx.db, {
+      actorType: 'user',
+      actorId: payload.userId,
+      targetType: 'user',
+      targetId: payload.userId,
+      eventType: 'user.registered',
+      status,
+      meta: { role },
+    });
+    return { role: role as 'admin' | 'user', status };
+  });
+  } catch (error) {
+    if (String(error).includes('UNIQUE')) {
+      throw new AppError(409, 'handle_taken', 'That handle or email is already registered.');
+    }
+    throw error;
+  }
+  const user: SessionUser = {
+    id: payload.userId,
+    handle: payload.handle,
+    email: payload.email,
+    displayName: payload.displayName,
+    role: created.role,
+    status: created.status,
+  };
+  if (created.status !== 'active') return { user };
+  const sessionToken = createSession(ctx, user.id);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'session.created',
+    status: 'ok',
+  });
+  return { user, sessionToken };
+}
+
+export async function loginOptions(
+  ctx: Ctx,
+  req: FastifyRequest,
+  account: string,
+): Promise<{ challengeId: string; publicKey: Awaited<ReturnType<typeof generateAuthenticationOptions>> }> {
+  if (!consume(ctx, `login:${clientKey(req.ip)}`, ctx.config.limits.loginPerHour, 60 * 60 * 1000)) {
+    throw new AppError(429, 'rate_limited', 'Too many sign-in attempts.');
+  }
+  const user = findUserByAccount(ctx, account);
+  if (!user) throw new AppError(404, 'unknown_account', 'No account matches that handle or email.');
+  if (user.status === 'disabled' || user.status === 'rejected') {
+    throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
+  }
+  const { origin, rpId } = resolveWebAuthn(req, ctx.config);
+  const credentials = all(
+    ctx.db,
+    'SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ? AND rp_id = ?',
+    user.id,
+    rpId,
+  );
+  if (credentials.length === 0) throw new AppError(404, 'no_credential', 'No passkey is registered for this site.');
+  const options = await generateAuthenticationOptions({
+    rpID: rpId,
+    userVerification: 'preferred',
+    allowCredentials: credentials.map((item) => ({
+      id: text(item, 'credential_id'),
+      transports: maybeText(item, 'transports')?.split(',').filter(Boolean),
+    })),
+  });
+  cleanupChallenges(ctx);
+  const challengeId = newId('wac');
+  run(
+    ctx.db,
+    `INSERT INTO webauthn_challenges (id, user_id, purpose, challenge, rp_id, origin, payload_json, expires_at, created_at)
+     VALUES (?, ?, 'login', ?, ?, ?, NULL, ?, ?)`,
+    challengeId,
+    user.id,
+    options.challenge,
+    rpId,
+    origin,
+    Date.now() + CHALLENGE_TTL,
+    Date.now(),
+  );
+  return { challengeId, publicKey: options };
+}
+
+export async function loginVerify(
+  ctx: Ctx,
+  challengeId: string,
+  credential: AuthenticationResponseJSON,
+): Promise<{ user: SessionUser; sessionToken: string }> {
+  const row = takeChallenge(ctx, challengeId, 'login');
+  if (!row) throw new AppError(400, 'challenge_expired', 'Sign-in expired. Start again.');
+  const user = requireUserRow(ctx, text(row, 'user_id'));
+  if (user.status === 'pending_approval') {
+    throw new AppError(403, 'pending_approval', 'An admin still needs to approve this account.');
+  }
+  if (user.status !== 'active') throw new AppError(403, 'account_disabled', 'This account cannot sign in.');
+  const stored = get(
+    ctx.db,
+    'SELECT id, credential_id, public_key, counter, transports FROM webauthn_credentials WHERE user_id = ? AND credential_id = ?',
+    user.id,
+    credential.id,
+  );
+  if (!stored) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  let verified;
+  try {
+    verified = await verifyAuthenticationResponse({
+      response: credential,
+      expectedChallenge: text(row, 'challenge'),
+      expectedOrigin: text(row, 'origin'),
+      expectedRPID: text(row, 'rp_id'),
+      requireUserVerification: true,
+      credential: {
+        id: text(stored, 'credential_id'),
+        publicKey: new Uint8Array(blob(stored, 'public_key')),
+        counter: int(stored, 'counter'),
+        transports: maybeText(stored, 'transports')?.split(',').filter(Boolean),
+      },
+    });
+  } catch {
+    throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  }
+  if (!verified.verified) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  run(ctx.db, 'UPDATE webauthn_credentials SET counter = ? WHERE id = ?', verified.authenticationInfo.newCounter, text(stored, 'id'));
+  const sessionToken = createSession(ctx, user.id);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'session.created',
+    status: 'ok',
+  });
+  return { user, sessionToken };
+}
+
+export async function addPasskeyOptions(ctx: Ctx, req: FastifyRequest, user: SessionUser) {
+  const { origin, rpId } = resolveWebAuthn(req, ctx.config);
+  const existing = all(ctx.db, 'SELECT credential_id, transports FROM webauthn_credentials WHERE user_id = ?', user.id);
+  const options = await generateRegistrationOptions({
+    rpName: ctx.config.rpName,
+    rpID: rpId,
+    userName: user.email,
+    userID: Buffer.from(user.id),
+    userDisplayName: user.displayName,
+    attestationType: 'none',
+    excludeCredentials: existing.map((item) => ({
+      id: text(item, 'credential_id'),
+      transports: maybeText(item, 'transports')?.split(',').filter(Boolean),
+    })),
+    authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+  });
+  const challengeId = newId('wac');
+  run(
+    ctx.db,
+    `INSERT INTO webauthn_challenges (id, user_id, purpose, challenge, rp_id, origin, payload_json, expires_at, created_at)
+     VALUES (?, ?, 'passkey', ?, ?, ?, NULL, ?, ?)`,
+    challengeId,
+    user.id,
+    options.challenge,
+    rpId,
+    origin,
+    Date.now() + CHALLENGE_TTL,
+    Date.now(),
+  );
+  return { challengeId, publicKey: options };
+}
+
+export async function addPasskeyVerify(
+  ctx: Ctx,
+  user: SessionUser,
+  challengeId: string,
+  credential: RegistrationResponseJSON,
+): Promise<void> {
+  const row = takeChallenge(ctx, challengeId, 'passkey');
+  if (!row || text(row, 'user_id') !== user.id) throw new AppError(400, 'challenge_expired', 'That passkey prompt expired.');
+  let verified;
+  try {
+    verified = await verifyRegistrationResponse({
+      response: credential,
+      expectedChallenge: text(row, 'challenge'),
+      expectedOrigin: text(row, 'origin'),
+      expectedRPID: text(row, 'rp_id'),
+      requireUserVerification: true,
+    });
+  } catch {
+    throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  }
+  if (!verified.verified) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  const info = verified.registrationInfo;
+  run(
+    ctx.db,
+    `INSERT INTO webauthn_credentials (
+      id, user_id, credential_id, public_key, counter, transports, rp_id, device_type, backed_up, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    newId('wcr'),
+    user.id,
+    info.credential.id,
+    Buffer.from(info.credential.publicKey),
+    info.credential.counter,
+    credential.response.transports?.join(',') ?? null,
+    text(row, 'rp_id'),
+    info.credentialDeviceType,
+    info.credentialBackedUp ? 1 : 0,
+    Date.now(),
+  );
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'passkey.added',
+    status: 'ok',
+  });
+}
+
+export function readUser(ctx: Ctx, req: FastifyRequest): SessionUser | undefined {
+  const token = req.cookies.relay_session;
+  if (typeof token !== 'string' || !token.startsWith('rly_s_')) return undefined;
+  const row = get(
+    ctx.db,
+    `SELECT u.id, u.handle, u.email, u.display_name, u.role, u.status, s.id AS session_id, s.expires_at
+     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
+    sha256Hex(token),
+  );
+  if (!row) return undefined;
+  if (int(row, 'expires_at') < Date.now() || text(row, 'status') !== 'active') {
+    run(ctx.db, 'DELETE FROM sessions WHERE id = ?', text(row, 'session_id'));
+    return undefined;
+  }
+  return {
+    id: text(row, 'id'),
+    handle: text(row, 'handle'),
+    email: text(row, 'email'),
+    displayName: text(row, 'display_name'),
+    role: text(row, 'role') === 'admin' ? 'admin' : 'user',
+    status: text(row, 'status'),
+  };
+}
+
+export function requireUser(ctx: Ctx, req: FastifyRequest): SessionUser {
+  const user = readUser(ctx, req);
+  if (!user) throw new AppError(401, 'login_required', 'Sign in with your passkey.');
+  return user;
+}
+
+export function requireAdmin(ctx: Ctx, req: FastifyRequest): SessionUser {
+  const user = requireUser(ctx, req);
+  if (user.role !== 'admin') throw new AppError(403, 'forbidden', 'An admin has to do that.');
+  return user;
+}
+
+export function logout(ctx: Ctx, req: FastifyRequest): void {
+  const token = req.cookies.relay_session;
+  if (typeof token !== 'string') return;
+  const row = get(ctx.db, 'SELECT id, user_id FROM sessions WHERE token_hash = ?', sha256Hex(token));
+  if (!row) return;
+  run(ctx.db, 'DELETE FROM sessions WHERE id = ?', text(row, 'id'));
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: text(row, 'user_id'),
+    targetType: 'user',
+    targetId: text(row, 'user_id'),
+    eventType: 'session.revoked',
+    status: 'ok',
+  });
+}
+
+export function publicUser(user: SessionUser) {
+  return {
+    id: user.id,
+    handle: user.handle,
+    email: user.email,
+    display_name: user.displayName,
+    role: user.role,
+    status: user.status,
+  };
+}
+
+function createSession(ctx: Ctx, userId: string): string {
+  const token = newToken('rly_s_');
+  const now = Date.now();
+  run(
+    ctx.db,
+    'INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
+    newId('ses'),
+    userId,
+    sha256Hex(token),
+    now + SESSION_TTL,
+    now,
+  );
+  return token;
+}
+
+function takeChallenge(ctx: Ctx, challengeId: string, purpose: string) {
+  const row = get(ctx.db, 'SELECT * FROM webauthn_challenges WHERE id = ? AND purpose = ?', challengeId, purpose);
+  if (!row) return undefined;
+  run(ctx.db, 'DELETE FROM webauthn_challenges WHERE id = ?', challengeId);
+  if (int(row, 'expires_at') < Date.now()) return undefined;
+  return row;
+}
+
+function findUserByAccount(ctx: Ctx, account: string): SessionUser | undefined {
+  const trimmed = account.trim().toLowerCase();
+  const handle = normalizeHandle(trimmed);
+  const email = normalizeEmail(trimmed);
+  const row = handle
+    ? get(ctx.db, 'SELECT * FROM users WHERE handle = ?', handle)
+    : email
+      ? get(ctx.db, 'SELECT * FROM users WHERE email = ?', email)
+      : undefined;
+  if (!row) return undefined;
+  return mapUser(row);
+}
+
+function requireUserRow(ctx: Ctx, id: string): SessionUser {
+  const row = get(ctx.db, 'SELECT * FROM users WHERE id = ?', id);
+  if (!row) throw new AppError(400, 'passkey_rejected', 'The passkey could not be verified.');
+  return mapUser(row);
+}
+
+function mapUser(row: Record<string, import('node:sqlite').SQLOutputValue>): SessionUser {
+  return {
+    id: text(row, 'id'),
+    handle: text(row, 'handle'),
+    email: text(row, 'email'),
+    displayName: text(row, 'display_name'),
+    role: text(row, 'role') === 'admin' ? 'admin' : 'user',
+    status: text(row, 'status'),
+  };
+}

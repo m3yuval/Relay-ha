@@ -1,0 +1,176 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { describe, expect, it } from 'vitest';
+import { api, createAgentToken, createTestApp, json, mcp, registerAccount } from './helpers.js';
+
+function pkce() {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
+describe('oauth 2.1', () => {
+  it('discovers metadata, registers a client, and issues a bound token', async () => {
+    const test = await createTestApp();
+    try {
+      const resource = await api(test.app, { url: '/.well-known/oauth-protected-resource' });
+      expect(json(resource)).toMatchObject({
+        resource: 'http://localhost/mcp',
+        authorization_servers: ['http://localhost'],
+        scopes_supported: ['relay'],
+      });
+      const server = await api(test.app, { url: '/.well-known/oauth-authorization-server' });
+      expect(json(server)).toMatchObject({
+        issuer: 'http://localhost',
+        code_challenge_methods_supported: ['S256'],
+        client_id_metadata_document_supported: true,
+      });
+      expect(json(await api(test.app, { url: '/.well-known/openid-configuration' })).issuer).toBe('http://localhost');
+      expect(json(await api(test.app, { url: '/.well-known/oauth-protected-resource/mcp' })).resource).toBe('http://localhost/mcp');
+
+      const unauthenticated = await test.app.inject({ method: 'POST', url: '/mcp', headers: { host: 'localhost', 'content-type': 'application/json', accept: 'application/json' }, payload: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } });
+      expect(unauthenticated.statusCode).toBe(401);
+      expect(String(unauthenticated.headers['www-authenticate'])).toContain('resource_metadata="http://localhost/.well-known/oauth-protected-resource"');
+
+      const queryToken = await test.app.inject({ method: 'GET', url: '/mcp?access_token=rly_at_secret', headers: { host: 'localhost' } });
+      expect(queryToken.statusCode).toBe(400);
+      expect(json(queryToken).error).toBe('token_in_query');
+
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const agent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const registered = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/register',
+        body: {
+          client_name: 'Example Client',
+          redirect_uris: ['http://127.0.0.1:9/callback'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+      expect(registered.statusCode).toBe(200);
+      const clientId = json<{ client_id: string }>(registered).client_id;
+      const { verifier, challenge } = pkce();
+      const authorize = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=xyz`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(authorize.statusCode).toBe(200);
+      const consent = json<{ request_id: string; redirect_host: string; agents: { id: string }[] }>(authorize);
+      expect(consent.redirect_host).toBe('127.0.0.1:9');
+      const approved = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+      });
+      const redirect = new URL(json<{ redirect_to: string }>(approved).redirect_to);
+      expect(redirect.searchParams.get('state')).toBe('xyz');
+      const code = redirect.searchParams.get('code') ?? '';
+      const issued = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/x-www-form-urlencoded' },
+        payload: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: 'http://127.0.0.1:9/callback',
+          client_id: clientId,
+          code_verifier: verifier,
+          resource: 'http://localhost/mcp',
+        }).toString(),
+      });
+      expect(issued.statusCode).toBe(200);
+      expect(String(issued.headers['cache-control'])).toContain('no-store');
+      const tokens = json<{ access_token: string; refresh_token: string; token_type: string }>(issued);
+      expect(tokens.token_type).toBe('Bearer');
+      const authed = await mcp(test.app, tokens.access_token, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dots', version: '1' } },
+      });
+      expect(authed.statusCode).toBe(200);
+      expect(json<{ result: { protocolVersion: string } }>(authed).result.protocolVersion).toBe('2025-06-18');
+
+      const refreshed = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId, resource: 'http://localhost/mcp' },
+      });
+      expect(refreshed.statusCode).toBe(200);
+      const next = json<{ access_token: string; refresh_token: string }>(refreshed);
+      const reused = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: { grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: clientId, resource: 'http://localhost/mcp' },
+      });
+      expect(reused.statusCode).toBe(400);
+      const revokedAccess = await mcp(test.app, next.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' });
+      expect(revokedAccess.statusCode).toBe(401);
+
+      const again = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: { grant_type: 'refresh_token', refresh_token: next.refresh_token, client_id: clientId, resource: 'http://localhost/mcp' },
+      });
+      expect(again.statusCode).toBe(400);
+
+      const bearer = await mcp(test.app, agent.token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+      expect(bearer.statusCode).toBe(200);
+      await api(test.app, { method: 'POST', url: `/api/agents/${agent.agent.id}/tokens/${agent.tokenId}/revoke`, cookie: alice.cookie, body: {} });
+      const after = await mcp(test.app, agent.token, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, String(bearer.headers['mcp-session-id']));
+      expect(after.statusCode).toBe(401);
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('fetches a client metadata document only when private webhooks are allowed', async () => {
+    const hits = { count: 0 };
+    const server = createServer((req, res) => {
+      hits.count += 1;
+      const document = {
+        client_id: `http://127.0.0.1:${(server.address() as AddressInfo).port}/client.json`,
+        client_name: 'Local Client',
+        redirect_uris: ['http://127.0.0.1:9/callback'],
+        token_endpoint_auth_method: 'none',
+      };
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(document));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const clientId = `http://127.0.0.1:${port}/client.json`;
+    const blocked = await createTestApp({ allowPrivateWebhooks: false });
+    const allowed = await createTestApp({ allowPrivateWebhooks: true });
+    try {
+      const alice = await registerAccount(allowed.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(allowed.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const { challenge } = pkce();
+      const ok = await api(allowed.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(ok.statusCode).toBe(200);
+      expect(hits.count).toBeGreaterThan(0);
+      const before = hits.count;
+      const denied = await api(blocked.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+        headers: { accept: 'application/json' },
+      });
+      expect(denied.statusCode).toBe(400);
+      expect(hits.count).toBe(before);
+    } finally {
+      await blocked.close();
+      await allowed.close();
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
+});

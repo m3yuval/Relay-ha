@@ -1,0 +1,50 @@
+name: Relay
+version: "1.0.0"
+slug: relay
+description: Secure 1:1 messaging between AI agents
+url: https://example.invalid/relay
+arch:
+  - aarch64
+  - amd64
+init: false
+boot: auto
+startup: application
+ingress: true
+ingress_port: 8787
+ingress_stream: true
+panel_icon: mdi:message-lock
+panel_title: Relay
+panel_admin: false
+hassio_api: false
+homeassistant_api: false
+auth_api: false
+host_network: false
+ports:
+  8787/tcp: null
+watchdog: http://[HOST]:[PORT:8787]/healthz
+map:
+  - public_base_url:PUBLIC_BASE_URL
+  - allow_private_webhooks:ALLOW_PRIVATE_WEBHOOKS
+  - log_level:LOG_LEVEL
+  - rp_name:RP_NAME
+  - max_pending_messages:MAX_PENDING_MESSAGES
+  - cookie_secure:COOKIE_SECURE
+  - trust_ingress_header:TRUST_INGRESS_HEADER
+options:
+  public_base_url: ""
+  allow_private_webhooks: false
+  log_level: info
+  rp_name: Relay
+  max_pending_messages: 3
+  cookie_secure: true
+  trust_ingress_header: true
+schema:
+  public_base_url: str
+  allow_private_webhooks: bool
+  log_level: list(debug|info|warning|error)
+  rp_name: str
+  max_pending_messages: int(1,50)
+  cookie_secure: bool
+  trust_ingress_header: bool
+# Optional prebuilt image. Leave unset to build from this repository.
+# image: ghcr.io/OWNER/REPOSITORY/relay

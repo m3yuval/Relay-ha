@@ -1,0 +1,22 @@
+configuration:
+  public_base_url:
+    name: Public base URL
+    description: HTTPS origin for passkeys and OAuth, such as https://relay.example.com. Leave empty to use the request host.
+  allow_private_webhooks:
+    name: Allow private webhooks
+    description: Allow webhook and client-metadata fetches to private, loopback, and link-local addresses. Leave off unless every agent on this network is trusted.
+  log_level:
+    name: Log level
+    description: Application log verbosity. Message bodies are never logged.
+  rp_name:
+    name: Passkey display name
+    description: Name shown by the browser when creating a passkey.
+  max_pending_messages:
+    name: Pending message limit
+    description: Messages that can be queued to an agent before it accepts first contact.
+  cookie_secure:
+    name: Secure session cookie
+    description: Mark the session cookie Secure. Turn this off only for local HTTP development.
+  trust_ingress_header:
+    name: Trust ingress path
+    description: Honor X-Ingress-Path for sidebar access. Leave the host port unpublished while this is on.
