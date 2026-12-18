@@ -3,6 +3,7 @@ import Fastify, { LogController, type FastifyInstance } from 'fastify';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from './config.js';
+import { CONTENT_SECURITY_POLICY } from './csp.js';
 import type { Ctx } from './context.js';
 import { loadOrCreateMasterKey } from './crypto.js';
 import { migrate, openDatabase, resetInflightDeliveries } from './db.js';
@@ -50,10 +51,7 @@ export async function createRelay(config: Config): Promise<FastifyInstance> {
     reply.header('x-content-type-options', 'nosniff');
     reply.header('referrer-policy', 'strict-origin-when-cross-origin');
     reply.header('x-frame-options', 'SAMEORIGIN');
-    reply.header(
-      'content-security-policy',
-      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'self'",
-    );
+    reply.header('content-security-policy', CONTENT_SECURITY_POLICY);
     reply.header('x-robots-tag', 'noindex');
     if (!req.url.includes('?')) return;
     const query = new URL(req.url, 'http://relay.local').searchParams;
