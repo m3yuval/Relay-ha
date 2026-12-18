@@ -16,6 +16,8 @@ const ACCESS_TTL = 60 * 60 * 1000;
 const REFRESH_TTL = 30 * 24 * 60 * 60 * 1000;
 const AUTH_TTL = 10 * 60 * 1000;
 const SCOPE = 'relay';
+const OFFLINE_SCOPE = 'offline_access';
+const SUPPORTED_SCOPES = [SCOPE, OFFLINE_SCOPE] as const;
 
 type Client = {
   id: string;
@@ -32,7 +34,7 @@ export function protectedResourceMetadata(ctx: Ctx, req: FastifyRequest) {
     resource,
     authorization_servers: [issuer(ctx.config, req)],
     bearer_methods_supported: ['header'],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SUPPORTED_SCOPES],
     resource_name: ctx.config.rpName,
   };
 }
@@ -51,7 +53,7 @@ export function authorizationServerMetadata(ctx: Ctx, req: FastifyRequest) {
     token_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
     revocation_endpoint_auth_methods_supported: ['none', 'client_secret_basic', 'client_secret_post'],
     client_id_metadata_document_supported: true,
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SUPPORTED_SCOPES],
   };
 }
 
@@ -133,6 +135,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
     return redirectError(redirectUri, state, 'invalid_request');
   }
   if (state && !/^[\x20-\x7E]{0,512}$/.test(state)) return redirectError(redirectUri, '', 'invalid_request');
+  const scope = grantedScope(query.scope);
   if (!user) {
     if (wantsJson(req)) throw new AppError(401, 'login_required', 'Sign in to approve access.');
     return { type: 'redirect' as const, to: `/login?return=${encodeURIComponent(req.url)}` };
@@ -154,7 +157,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
     client.name,
     redirectUri,
     challenge,
-    SCOPE,
+    scope,
     canonicalResource(ctx.config, req),
     state || null,
     now,
@@ -293,6 +296,7 @@ async function exchangeCode(ctx: Ctx, client: Client, body: Record<string, unkno
     if (row.used_at && row.grant_id) revokeGrant(ctx, String(row.grant_id), text(row, 'user_id'));
     throw new AppError(400, 'invalid_grant', 'Authorization code is invalid.');
   }
+  assertTokenScope(body.scope, text(row, 'scope'));
   const issued = issueGrant(ctx, {
     clientId: client.id,
     userId: text(row, 'user_id'),
@@ -308,7 +312,7 @@ async function exchangeCode(ctx: Ctx, client: Client, body: Record<string, unkno
     targetId: text(row, 'agent_id'),
     eventType: 'oauth.grant_created',
     status: 'ok',
-    meta: { scope: SCOPE },
+    meta: { scope: text(row, 'scope') },
   });
   return issued.tokens;
 }
@@ -331,6 +335,7 @@ function exchangeRefresh(ctx: Ctx, client: Client, body: Record<string, unknown>
   if (int(row, 'expires_at') < Date.now() || text(row, 'resource') !== resource) {
     throw new AppError(400, 'invalid_grant', 'Refresh token is invalid.');
   }
+  assertTokenScope(body.scope, text(row, 'scope'));
   let reused = false;
   let tokens;
   try {
@@ -494,9 +499,36 @@ function cimdFrom(url: string, raw: string): Client | undefined {
   const name = cleanName(parsed.client_name);
   const redirects = stringList(parsed.redirect_uris);
   if (!name || !redirects || redirects.length === 0 || redirects.some((uri) => !validRedirect(uri))) return undefined;
-  const method = typeof parsed.token_endpoint_auth_method === 'string' ? parsed.token_endpoint_auth_method : 'none';
-  if (method !== 'none') return undefined;
+  if (!cimdPublicClient(parsed)) return undefined;
   return { id: url, name, redirectUris: redirects, authMethod: 'none', secretHash: null, source: 'cimd' };
+}
+
+function cimdPublicClient(parsed: Record<string, unknown>): boolean {
+  const method = typeof parsed.token_endpoint_auth_method === 'string' ? parsed.token_endpoint_auth_method : 'none';
+  if (method === 'none') return true;
+  const supported = parsed.token_endpoint_auth_methods_supported;
+  return Array.isArray(supported) && supported.includes('none');
+}
+
+function grantedScope(value: unknown): string {
+  const raw = Array.isArray(value) ? value.filter((item) => typeof item === 'string').join(' ') : value;
+  if (typeof raw !== 'string') return SCOPE;
+  const requested = raw.trim().split(/\s+/).filter(Boolean);
+  const known = SUPPORTED_SCOPES.filter((scope) => requested.includes(scope));
+  if (requested.length === 0 || known.length === 0) return SCOPE;
+  return known.join(' ');
+}
+
+function assertTokenScope(value: unknown, granted: string): void {
+  if (value === undefined || value === null || value === '') return;
+  const raw = Array.isArray(value) ? value.filter((item) => typeof item === 'string').join(' ') : value;
+  if (typeof raw !== 'string') throw new AppError(400, 'invalid_scope', 'Requested scope is not supported.');
+  const requested = raw.trim().split(/\s+/).filter(Boolean);
+  const known = requested.filter((scope) => scope === SCOPE || scope === OFFLINE_SCOPE);
+  const grantedParts = new Set(granted.split(' ').filter(Boolean));
+  if (known.some((scope) => !grantedParts.has(scope))) {
+    throw new AppError(400, 'invalid_scope', 'Requested scope is not supported.');
+  }
 }
 
 function redirectError(redirectUri: string, state: string, error: string) {

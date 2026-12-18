@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.6
+
+- Accept a client metadata document that lists `private_key_jwt` when `token_endpoint_auth_methods_supported` includes `none`, and treat that client as a public client with PKCE S256.
+- Advertise `offline_access` and accept it on the authorization and token endpoints, including on its own.
+- Advertise MCP `capabilities.events` and keep the `io.modelcontextprotocol/events` extension.
+- Use the event id as `webhook-id` for MCP subscription deliveries, including retries.
+- Return JSON-RPC `-32015` when an event callback fails verification.
+- Show agent cards collapsed until the owner opens one.
+
 ## 1.0.5
 
 - Add a Grok Bot webhook type that sends `Authorization: Bearer` and no signature headers.

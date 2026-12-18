@@ -95,6 +95,9 @@ describe('signed webhooks and SSRF', () => {
       expect(last!.headers['x-hub-signature-256']).not.toBe(`sha256=${decodedHub}`);
       expect(String(last!.headers['user-agent'])).toBe('Relay/1.0');
       expect(new Set(same.map((hit) => hit.headers['webhook-id'])).size).toBe(1);
+      const agentPayload = JSON.parse(last!.body) as { event_id?: string };
+      expect(String(last!.headers['webhook-id'])).toMatch(/^msg_/);
+      expect(last!.headers['webhook-id']).not.toBe(agentPayload.event_id);
 
       const moved = await api(test.app, {
         method: 'PUT',

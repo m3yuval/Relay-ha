@@ -89,9 +89,15 @@ function status(id, message) {
   if (node) node.textContent = message;
 }
 
-function card(title, bodyNodes) {
-  const details = el('details', { class: 'card', open: 'open' });
-  details.append(el('summary', { text: title }));
+function card(title, bodyNodes, options = {}) {
+  const attrs = { class: options.className ? `card ${options.className}` : 'card' };
+  if (options.open !== false) attrs.open = 'open';
+  const details = el('details', attrs);
+  const summary = el('summary');
+  if (options.summaryNodes) {
+    for (const node of options.summaryNodes) summary.append(node);
+  } else summary.textContent = title;
+  details.append(summary);
   for (const node of bodyNodes) details.append(node);
   return details;
 }
@@ -174,7 +180,6 @@ async function renderAgents(root) {
 async function agentCard(agent) {
   const detail = await api(`/api/agents/${encodeURIComponent(agent.id)}`);
   const body = [];
-  body.push(el('p', { class: 'muted', text: `${detail.display_name} · ${detail.status}` }));
   const tokenLabel = el('input', { placeholder: 'label' });
   const tokenButton = el('button', { type: 'button', text: 'New bearer token' });
   const tokenOut = el('p', { class: 'secret' });
@@ -295,7 +300,16 @@ async function agentCard(agent) {
     secretOut.textContent = 'Backup passkey saved.';
   });
   body.push(backup);
-  return card(detail.handle, body);
+  return card(detail.handle, body, {
+    open: false,
+    className: 'agent-card',
+    summaryNodes: [
+      el('span', { class: 'agent-summary' }, [
+        el('span', { class: 'agent-handle', text: detail.handle }),
+        el('span', { class: 'muted', text: `${detail.display_name} · ${detail.status}` }),
+      ]),
+    ],
+  });
 }
 
 async function renderConversations(root) {
