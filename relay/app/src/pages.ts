@@ -2,7 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { readUser, requireUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError } from './errors.js';
-import { header, originAllowed, uiBase, wantsJson } from './origin.js';
+import { formOriginAllowed, uiBase, wantsJson } from './origin.js';
 import { approveAuthorization, authorizationServerMetadata, beginAuthorization, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
 import { asObject } from './validate.js';
 import { readAsset } from './ui/assets.js';
@@ -68,8 +68,7 @@ async function authorizeGet(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) 
 }
 
 async function authorizePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
-  const origin = header(req, 'origin');
-  if (origin && !originAllowed(origin, req, ctx.config)) throw new AppError(403, 'origin_not_allowed', 'Origin is not allowed.');
+  if (!formOriginAllowed(req, ctx.config)) throw new AppError(403, 'origin_not_allowed', 'Origin is not allowed.');
   const user = requireUser(ctx, req);
   const body = asObject(req.body);
   if (!body) throw new AppError(400, 'invalid_request', 'Authorization approval is invalid.');
