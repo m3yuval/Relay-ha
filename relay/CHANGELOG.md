@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.3
+
+- Omit `form-action` on `GET` and `POST /oauth/authorize` so Chrome does not block a client redirect that continues to another host or custom scheme.
+- Keep `form-action 'self'` on every other response.
+
 ## 1.0.2
 
 - Allow the validated OAuth client redirect in `form-action` on the consent page and the approval redirect, so Chrome and Safari follow the return to the client.
