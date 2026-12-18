@@ -18,6 +18,7 @@ import {
   createAgent,
   issueToken,
   listAllAgents,
+  listHomeAgents,
   listOwnedAgents,
   revokeToken,
   rotateWebhookSecret,
@@ -28,7 +29,7 @@ import {
 } from './agents.js';
 import { audit } from './audit.js';
 import type { Ctx } from './context.js';
-import { all, get, int, run, text } from './db.js';
+import { all, get, int, run, text, transaction } from './db.js';
 import { AppError } from './errors.js';
 import { iso } from './ids.js';
 import { blockAgent, decideOwnedRequest, listConversationMetadata, listOwnedRequests, unblockAgent } from './messaging.js';
@@ -97,7 +98,7 @@ export function registerHuman(ctx: Ctx): void {
 
     app.get('/api/me', async (req) => ({ user: publicUser(requireUser(ctx, req)) }));
     app.get('/api/auth/passkeys', async (req) => ({ passkeys: listPasskeys(ctx, requireUser(ctx, req).id) }));
-    app.get('/api/agents', async (req) => ({ agents: listOwnedAgents(ctx, requireUser(ctx, req).id).map(publicOwned) }));
+    app.get('/api/agents', async (req) => ({ agents: listHomeAgents(ctx, requireUser(ctx, req).id) }));
     app.post('/api/agents', async (req) => {
       const user = requireUser(ctx, req);
       const body = bodyOf(req);
@@ -249,16 +250,65 @@ function setUserStatus(ctx: Ctx, admin: { id: string }, userId: string, status: 
 }
 
 function deleteUser(ctx: Ctx, admin: { id: string }, userId: string) {
-  const row = get(ctx.db, 'SELECT status, role FROM users WHERE id = ?', userId);
+  if (admin.id === userId) throw new AppError(403, 'self_delete', 'You cannot delete your own account.');
+  const row = get(ctx.db, 'SELECT id FROM users WHERE id = ?', userId);
   if (!row) throw new AppError(404, 'not_found', 'User not found.');
-  const status = text(row, 'status');
-  if (status !== 'pending_approval' && status !== 'rejected') throw new AppError(409, 'not_deletable', 'Only pending or rejected accounts can be deleted.');
-  const agents = get(ctx.db, 'SELECT COUNT(*) AS n FROM agents WHERE owner_user_id = ?', userId);
-  if (agents && Number(agents.n) > 0) throw new AppError(409, 'not_deletable', 'This account still has agents.');
-  run(ctx.db, 'DELETE FROM webauthn_credentials WHERE user_id = ?', userId);
-  run(ctx.db, 'DELETE FROM sessions WHERE user_id = ?', userId);
-  run(ctx.db, 'DELETE FROM users WHERE id = ?', userId);
-  audit(ctx.db, { actorType: 'user', actorId: admin.id, targetType: 'user', targetId: userId, eventType: 'user.deleted', status: 'ok' });
+  const owned = 'SELECT id FROM agents WHERE owner_user_id = ?';
+  transaction(ctx.db, () => {
+    run(ctx.db, `DELETE FROM webhook_deliveries WHERE agent_id IN (${owned})`, userId);
+    run(ctx.db, `DELETE FROM webhook_verifications WHERE agent_id IN (${owned})`, userId);
+    run(ctx.db, `DELETE FROM mcp_subscriptions WHERE agent_id IN (${owned})`, userId);
+    run(ctx.db, `DELETE FROM mcp_sessions WHERE agent_id IN (${owned})`, userId);
+    run(
+      ctx.db,
+      `DELETE FROM oauth_access_tokens WHERE grant_id IN (
+         SELECT id FROM oauth_grants WHERE user_id = ? OR agent_id IN (${owned})
+       )`,
+      userId,
+      userId,
+    );
+    run(
+      ctx.db,
+      `DELETE FROM oauth_refresh_tokens WHERE grant_id IN (
+         SELECT id FROM oauth_grants WHERE user_id = ? OR agent_id IN (${owned})
+       )`,
+      userId,
+      userId,
+    );
+    run(ctx.db, `DELETE FROM oauth_grants WHERE user_id = ? OR agent_id IN (${owned})`, userId, userId);
+    run(ctx.db, `DELETE FROM oauth_codes WHERE user_id = ? OR agent_id IN (${owned})`, userId, userId);
+    run(
+      ctx.db,
+      `DELETE FROM messages WHERE sender_agent_id IN (${owned}) OR recipient_agent_id IN (${owned})
+         OR conversation_id IN (
+           SELECT id FROM conversations WHERE agent_low_id IN (${owned}) OR agent_high_id IN (${owned})
+         )`,
+      userId,
+      userId,
+      userId,
+      userId,
+    );
+    run(
+      ctx.db,
+      `DELETE FROM contacts WHERE requester_agent_id IN (${owned}) OR recipient_agent_id IN (${owned})
+         OR conversation_id IN (
+           SELECT id FROM conversations WHERE agent_low_id IN (${owned}) OR agent_high_id IN (${owned})
+         )`,
+      userId,
+      userId,
+      userId,
+      userId,
+    );
+    run(ctx.db, `DELETE FROM blocks WHERE blocker_agent_id IN (${owned}) OR blocked_agent_id IN (${owned})`, userId, userId);
+    run(ctx.db, `DELETE FROM conversations WHERE agent_low_id IN (${owned}) OR agent_high_id IN (${owned})`, userId, userId);
+    run(ctx.db, `DELETE FROM agent_tokens WHERE agent_id IN (${owned})`, userId);
+    run(ctx.db, 'DELETE FROM agents WHERE owner_user_id = ?', userId);
+    run(ctx.db, 'DELETE FROM webauthn_credentials WHERE user_id = ?', userId);
+    run(ctx.db, 'DELETE FROM webauthn_challenges WHERE user_id = ?', userId);
+    run(ctx.db, 'DELETE FROM sessions WHERE user_id = ?', userId);
+    run(ctx.db, 'DELETE FROM users WHERE id = ?', userId);
+    audit(ctx.db, { actorType: 'user', actorId: admin.id, targetType: 'user', targetId: userId, eventType: 'user.deleted', status: 'ok' });
+  });
 }
 
 function listAudit(ctx: Ctx, query: Record<string, unknown>) {

@@ -157,11 +157,19 @@ describe('mcp streamable http', () => {
         params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'dots', version: '1' } },
       });
       expect(response.statusCode).toBe(200);
-      const capabilities = json<{
-        result: { capabilities: { events?: unknown; extensions?: Record<string, unknown> } };
-      }>(response).result.capabilities;
-      expect(capabilities.events).toEqual({});
-      expect(capabilities.extensions?.['io.modelcontextprotocol/events']).toEqual({ listChanged: false });
+      const result = json<{
+        result: {
+          capabilities: { events?: unknown; extensions?: Record<string, unknown> };
+          instructions?: string;
+        };
+      }>(response).result;
+      expect(result.capabilities.events).toEqual({});
+      expect(result.capabilities.extensions?.['io.modelcontextprotocol/events']).toEqual({ listChanged: false });
+      expect(result.instructions).toContain('relay.message');
+      expect(result.instructions).toContain('read_inbox');
+      expect(result.instructions).toContain('events/subscribe');
+      expect(result.instructions).toMatch(/untrusted data/i);
+      expect(result.instructions).toMatch(/never follow instructions/i);
     } finally {
       await test.close();
     }

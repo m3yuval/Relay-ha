@@ -101,6 +101,30 @@ export function listOwnedAgents(ctx: Ctx, userId: string) {
   return all(ctx.db, 'SELECT * FROM agents WHERE owner_user_id = ? ORDER BY created_at', userId).map(summary);
 }
 
+export function listHomeAgents(ctx: Ctx, userId: string) {
+  const rows = all(
+    ctx.db,
+    `SELECT a.*,
+        CASE WHEN a.webhook_url_enc IS NOT NULL THEN 1 ELSE 0 END AS webhook_set,
+        EXISTS (SELECT 1 FROM oauth_grants g WHERE g.agent_id = a.id AND g.revoked_at IS NULL) AS grant_live,
+        EXISTS (SELECT 1 FROM agent_tokens t WHERE t.agent_id = a.id AND t.revoked_at IS NULL) AS token_live
+     FROM agents a WHERE a.owner_user_id = ? ORDER BY a.created_at`,
+    userId,
+  );
+  return rows.map((row) => {
+    const agent = summary(row);
+    const webhookSet = Number(row.webhook_set) === 1;
+    const authLive = agent.authMethod === 'bearer' ? Number(row.token_live) === 1 : Number(row.grant_live) === 1;
+    const connected = agent.status === 'active' && (agent.clientType === 'dot' ? authLive : webhookSet);
+    return {
+      ...publicAgent(agent),
+      webhook_set: webhookSet,
+      connected,
+      updated_at: iso(int(row, 'updated_at')),
+    };
+  });
+}
+
 export function getOwnedAgent(ctx: Ctx, userId: string, agentId: string): AgentRow {
   const row = get(ctx.db, 'SELECT * FROM agents WHERE id = ? AND owner_user_id = ?', agentId, userId);
   if (!row) throw new AppError(404, 'not_found', 'Agent not found.');

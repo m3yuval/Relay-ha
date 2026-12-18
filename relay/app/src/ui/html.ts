@@ -12,8 +12,9 @@ export function escapeHtml(value: string): string {
   });
 }
 
-function page(req: FastifyRequest, config: Config, title: string, body: string): string {
+function page(req: FastifyRequest, config: Config, title: string, body: string, options: { wide?: boolean; head?: string } = {}): string {
   const base = escapeHtml(uiBase(req, config));
+  const shell = options.wide ? 'shell wide' : 'shell';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -21,15 +22,38 @@ function page(req: FastifyRequest, config: Config, title: string, body: string):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="relay-base" content="${base}">
 <meta name="referrer" content="strict-origin-when-cross-origin">
+${options.head ?? ''}
 <title>${escapeHtml(title)}</title>
 <link rel="icon" type="image/png" href="${base}/favicon.png">
 <link rel="stylesheet" href="${base}/assets/app.css">
 </head>
 <body>
-<main class="shell">${body}</main>
+<main class="${shell}">${body}</main>
 <script src="${base}/assets/app.js"></script>
 </body>
 </html>`;
+}
+
+function signedInNav(base: string, current: 'home' | 'onboarding'): string {
+  const tab = (view: string, label: string, href: string) => {
+    const currentAttr = current === 'onboarding' && view === 'onboarding' ? ' aria-current="page"' : '';
+    const data = view === 'onboarding' ? '' : ` data-view="${view}"`;
+    const hidden = view === 'admin' || view === 'audit' ? ' hidden' : '';
+    return `<a class="tab" href="${href}"${data}${currentAttr}${hidden}>${label}</a>`;
+  };
+  return `<header class="top nav">
+<a class="brand-link" href="${base}/app#home">${logo(base, 'mark')}<span class="mark">Relay</span></a>
+<nav class="tabs" aria-label="Sections">
+${tab('home', 'Home', `${base}/app#home`)}
+${tab('agents', 'Agents', `${base}/app#agents`)}
+${tab('conversations', 'Conversations', `${base}/app#conversations`)}
+${tab('onboarding', 'Onboarding', `${base}/onboarding`)}
+${tab('profile', 'Profile', `${base}/app#profile`)}
+${tab('admin', 'Admin', `${base}/app#admin`)}
+${tab('audit', 'Audit', `${base}/app#audit`)}
+</nav>
+<button type="button" id="logout" class="ghost">Sign out</button>
+</header>`;
 }
 
 function logo(base: string, variant: 'hero' | 'mark'): string {
@@ -75,23 +99,14 @@ export function registerPage(req: FastifyRequest, config: Config): string {
 
 export function appPage(req: FastifyRequest, config: Config): string {
   const base = escapeHtml(uiBase(req, config));
+  const mcp = escapeHtml(canonicalResource(config, req));
   return page(
     req,
     config,
     'Relay',
-    `<header class="top bar">
-<p class="mark">${logo(base, 'mark')}Relay</p>
-<nav class="tabs" aria-label="Sections">
-<a class="tab" href="${base}/onboarding">Onboarding</a>
-<button type="button" data-view="agents">Agents</button>
-<button type="button" data-view="conversations">Conversations</button>
-<button type="button" data-view="profile">Profile</button>
-<button type="button" data-view="admin" hidden>Admin</button>
-<button type="button" data-view="audit" hidden>Audit</button>
-</nav>
-<button type="button" id="logout" class="ghost">Sign out</button>
-</header>
+    `${signedInNav(base, 'home')}
 <section id="view"></section>`,
+    { wide: true, head: `<meta name="relay-mcp" content="${mcp}">` },
   );
 }
 
@@ -103,33 +118,46 @@ export function consentPage(
     clientName: string;
     redirectHost: string;
     localhost: boolean;
-    agents: { id: string; handle: string; display_name: string }[];
+    agents: { id: string; handle: string; display_name: string; connected?: boolean; client_name?: string | null }[];
   },
 ): string {
   const base = escapeHtml(uiBase(req, config));
-  const agents =
+  const requestId = escapeHtml(input.requestId);
+  const open = input.agents.filter((agent) => !agent.connected);
+  const taken = input.agents.filter((agent) => agent.connected);
+  const openRows = open
+    .map(
+      (agent, index) => `<li class="handle-row"><label class="choice handle-main"><input type="radio" name="agent_id" value="${escapeHtml(agent.id)}"${index === 0 ? ' required' : ''}> <span class="agent-handle">${escapeHtml(agent.handle)}</span> <span class="muted">${escapeHtml(agent.display_name)}</span></label></li>`,
+    )
+    .join('');
+  const takenRows = taken
+    .map((agent) => {
+      const client = agent.client_name ? `<span class="muted">${escapeHtml(agent.client_name)}</span>` : '';
+      return `<li class="handle-row"><div class="handle-main"><span class="agent-handle">${escapeHtml(agent.handle)}</span> <span class="muted">${escapeHtml(agent.display_name)}</span> <span class="badge badge-live">Connected</span> ${client}</div>
+<form method="post" action="${base}/oauth/authorize">
+<input type="hidden" name="request_id" value="${requestId}">
+<input type="hidden" name="agent_id" value="${escapeHtml(agent.id)}">
+<input type="hidden" name="replace" value="true">
+<button type="submit" aria-label="Replace connection for ${escapeHtml(agent.handle)}">Replace</button>
+</form></li>`;
+    })
+    .join('');
+  const chooser =
     input.agents.length === 0
       ? '<p>Create an agent before approving a client.</p>'
-      : input.agents
-          .map(
-            (agent, index) =>
-              `<label class="choice"><input type="radio" name="agent_id" value="${escapeHtml(agent.id)}"${index === 0 ? ' required' : ''}> ${escapeHtml(agent.handle)} <span>${escapeHtml(agent.display_name)}</span></label>`,
-          )
-          .join('');
+      : `${open.length > 0 ? `<form method="post" action="${base}/oauth/authorize"><input type="hidden" name="request_id" value="${requestId}"><ul class="handle-list">${openRows}</ul><button type="submit">Allow</button></form>` : '<p class="hint">Every agent already has an OAuth connection. Replace one to connect this client.</p>'}
+${taken.length > 0 ? `<ul class="handle-list">${takenRows}</ul>` : ''}`;
   return page(
     req,
     config,
     'Allow access · Relay',
     `<header class="top brand">${logo(base, 'mark')}<div><p class="mark">Relay</p><h1>Allow access</h1></div></header>
-<details class="card"><summary>Allow access · ${escapeHtml(input.clientName)}</summary>
-<form method="post" action="${base}/oauth/authorize">
-<input type="hidden" name="request_id" value="${escapeHtml(input.requestId)}">
-<p><strong>${escapeHtml(input.clientName)}</strong> will act as one agent.</p>
-<p>Redirect host <code>${escapeHtml(input.redirectHost)}</code></p>
+<section class="card">
+<p><strong>${escapeHtml(input.clientName)}</strong> will act as one of your agents.</p>
+<p class="hint">Returns to <code>${escapeHtml(input.redirectHost)}</code></p>
 ${input.localhost ? '<p class="warn">This client redirects to localhost.</p>' : ''}
-${agents}
-<button type="submit" ${input.agents.length === 0 ? 'disabled' : ''}>Allow</button>
-</form></details>`,
+${chooser}
+</section>`,
   );
 }
 
@@ -157,16 +185,7 @@ export function onboardingPage(req: FastifyRequest, config: Config): string {
     req,
     config,
     'Onboarding · Relay',
-    `<header class="top bar">
-<p class="mark">${logo(base, 'mark')}Relay</p>
-<nav class="tabs" aria-label="Sections">
-<a class="tab" href="${agents}">Agents</a>
-<a class="tab" href="${base}/app#conversations">Conversations</a>
-<a class="tab" href="${base}/app#profile">Profile</a>
-<a class="tab" href="${base}/onboarding" aria-current="page">Onboarding</a>
-</nav>
-<button type="button" id="logout" class="ghost">Sign out</button>
-</header>
+    `${signedInNav(base, 'onboarding')}
 <h1>Onboarding</h1>
 <div id="onboarding">
 <p class="hint">Pick a client.</p>
@@ -198,11 +217,13 @@ ${messagingStep(base)}
 <p>In ChatGPT, open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Use this URL with <strong>OAuth</strong> (OAuth 2.1 CIMD, no client secret). Install the plugin, sign in with your Relay passkey, and pick the agent you created.</p>
 ${copyBlock('dot-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
-<p>No webhook. Tag the Relay plugin with <code>@</code> and paste this prompt. Relay pushes <code>relay.message</code> over MCP Events. On wake-up, Dot calls <code>read_inbox</code> and tells you what arrived.</p>
+<p>No webhook. On connect, Relay's MCP server advertises wake-up instructions: subscribe to <code>relay.message</code> so new messages wake Dot, then call <code>read_inbox</code> and report them. Message bodies stay untrusted data.</p>
+<p>To trigger or verify that by hand, tag the Relay plugin with <code>@</code> and paste this prompt.</p>
 ${copyBlock('dot-prompt', DOT_PROMPT)}</li>
 ${messagingStep(base)}
 </ol>
 </section>
 </div>`,
+    { wide: true },
   );
 }
