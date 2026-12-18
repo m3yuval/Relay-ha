@@ -18,13 +18,14 @@ describe('oauth 2.1', () => {
       expect(json(resource)).toMatchObject({
         resource: 'http://localhost/mcp',
         authorization_servers: ['http://localhost'],
-        scopes_supported: ['relay'],
+        scopes_supported: ['relay', 'offline_access'],
       });
       const server = await api(test.app, { url: '/.well-known/oauth-authorization-server' });
       expect(json(server)).toMatchObject({
         issuer: 'http://localhost',
         code_challenge_methods_supported: ['S256'],
         client_id_metadata_document_supported: true,
+        scopes_supported: ['relay', 'offline_access'],
       });
       expect(json(await api(test.app, { url: '/.well-known/openid-configuration' })).issuer).toBe('http://localhost');
       expect(json(await api(test.app, { url: '/.well-known/oauth-protected-resource/mcp' })).resource).toBe('http://localhost/mcp');
@@ -84,8 +85,9 @@ describe('oauth 2.1', () => {
       });
       expect(issued.statusCode).toBe(200);
       expect(String(issued.headers['cache-control'])).toContain('no-store');
-      const tokens = json<{ access_token: string; refresh_token: string; token_type: string }>(issued);
+      const tokens = json<{ access_token: string; refresh_token: string; token_type: string; scope: string }>(issued);
       expect(tokens.token_type).toBe('Bearer');
+      expect(tokens.scope).toBe('relay');
       const authed = await mcp(test.app, tokens.access_token, {
         jsonrpc: '2.0',
         id: 1,
@@ -174,6 +176,151 @@ describe('oauth 2.1', () => {
     }
   });
 
+  it('accepts a CIMD client that lists private_key_jwt when none is also supported', async () => {
+    const metadata = await cimdServer({
+      client_name: 'Public Client',
+      redirect_uris: ['http://127.0.0.1:9/callback'],
+      token_endpoint_auth_method: 'private_key_jwt',
+      token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+    });
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const { verifier, challenge } = pkce();
+      const redirectUri = 'http://127.0.0.1:9/callback';
+      const missingPkce = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(metadata.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&resource=${encodeURIComponent('http://localhost/mcp')}`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(missingPkce.statusCode).toBe(302);
+      expect(String(missingPkce.headers.location)).toContain('error=invalid_request');
+
+      const foreign = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(metadata.clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/other')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(foreign.statusCode).toBe(400);
+
+      const authorize = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(metadata.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=cimd`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(authorize.statusCode).toBe(200);
+      const consent = json<{ request_id: string; agents: { id: string }[] }>(authorize);
+      const approved = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+      });
+      const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
+      const issued = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: {
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: redirectUri,
+          client_id: metadata.clientId,
+          code_verifier: verifier,
+          resource: 'http://localhost/mcp',
+        },
+      });
+      expect(issued.statusCode).toBe(200);
+      expect(json<{ token_type: string; access_token: string }>(issued).token_type).toBe('Bearer');
+    } finally {
+      await test.close();
+      await metadata.stop();
+    }
+  });
+
+  it('rejects a CIMD client that does not support none', async () => {
+    const onlyPrivate = await cimdServer({
+      client_name: 'Private Client',
+      redirect_uris: ['http://127.0.0.1:9/callback'],
+      token_endpoint_auth_method: 'private_key_jwt',
+      token_endpoint_auth_methods_supported: ['private_key_jwt'],
+    });
+    const missingList = await cimdServer({
+      client_name: 'Private Client',
+      redirect_uris: ['http://127.0.0.1:9/callback'],
+      token_endpoint_auth_method: 'private_key_jwt',
+    });
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const { challenge } = pkce();
+      for (const clientId of [onlyPrivate.clientId, missingList.clientId]) {
+        const denied = await api(test.app, {
+          url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+          cookie: alice.cookie,
+          headers: { accept: 'application/json' },
+        });
+        expect(denied.statusCode).toBe(400);
+        expect(json(denied).error).toBe('invalid_request');
+      }
+    } finally {
+      await test.close();
+      await onlyPrivate.stop();
+      await missingList.stop();
+    }
+  });
+
+  it('accepts offline_access alone and alongside relay', async () => {
+    const test = await createTestApp();
+    try {
+      expect(json(await api(test.app, { url: '/.well-known/oauth-protected-resource' })).scopes_supported).toEqual([
+        'relay',
+        'offline_access',
+      ]);
+      expect(json(await api(test.app, { url: '/.well-known/oauth-authorization-server' })).scopes_supported).toEqual([
+        'relay',
+        'offline_access',
+      ]);
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const registered = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/register',
+        body: {
+          client_name: 'Example Client',
+          redirect_uris: ['http://127.0.0.1:9/callback'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+      const clientId = json<{ client_id: string }>(registered).client_id;
+      const alone = await grantScope(test.app, alice.cookie!, clientId, 'offline_access');
+      expect(alone.scope).toBe('offline_access');
+      const refreshed = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: {
+          grant_type: 'refresh_token',
+          refresh_token: alone.refresh_token,
+          client_id: clientId,
+          resource: 'http://localhost/mcp',
+          scope: 'offline_access',
+        },
+      });
+      expect(refreshed.statusCode).toBe(200);
+      expect(json<{ scope: string }>(refreshed).scope).toBe('offline_access');
+
+      const both = await grantScope(test.app, alice.cookie!, clientId, 'relay offline_access');
+      expect(both.scope).toBe('relay offline_access');
+      const ordered = await grantScope(test.app, alice.cookie!, clientId, 'offline_access relay');
+      expect(ordered.scope).toBe('relay offline_access');
+    } finally {
+      await test.close();
+    }
+  });
+
   it('accepts a same-origin consent post when the browser sends Origin null', async () => {
     const test = await createTestApp();
     try {
@@ -243,6 +390,57 @@ async function beginConsent(app: Parameters<typeof api>[0]) {
   expect(authorize.statusCode).toBe(200);
   const consent = json<{ request_id: string; agents: { id: string }[] }>(authorize);
   return { cookie: alice.cookie!, requestId: consent.request_id, agentId: consent.agents[0]?.id ?? '' };
+}
+
+async function cimdServer(document: Record<string, unknown>) {
+  const server = createServer((req, res) => {
+    const address = server.address() as AddressInfo;
+    const clientId = `http://127.0.0.1:${address.port}${req.url ?? ''}`;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ...document, client_id: clientId }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    clientId: `http://127.0.0.1:${port}/client.json`,
+    stop: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+  };
+}
+
+async function grantScope(app: Parameters<typeof api>[0], cookie: string, clientId: string, scope: string) {
+  const { verifier, challenge } = pkce();
+  const redirectUri = 'http://127.0.0.1:9/callback';
+  const authorize = await api(app, {
+    url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&scope=${encodeURIComponent(scope)}`,
+    cookie,
+    headers: { accept: 'application/json' },
+  });
+  expect(authorize.statusCode).toBe(200);
+  const consent = json<{ request_id: string; agents: { id: string }[] }>(authorize);
+  const approved = await api(app, {
+    method: 'POST',
+    url: '/oauth/authorize',
+    cookie,
+    headers: { accept: 'application/json' },
+    body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+  });
+  const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
+  const issued = await app.inject({
+    method: 'POST',
+    url: '/oauth/token',
+    headers: { host: 'localhost', 'content-type': 'application/json' },
+    payload: {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: 'http://localhost/mcp',
+      scope,
+    },
+  });
+  expect(issued.statusCode).toBe(200);
+  return json<{ access_token: string; refresh_token: string; scope: string }>(issued);
 }
 
 function postConsent(

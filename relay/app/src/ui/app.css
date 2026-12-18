@@ -44,6 +44,34 @@ button[type="submit"], button.primary { background: var(--accent); color: #fff; 
   padding: 0.9rem 1rem;
   margin: 0.7rem 0;
 }
+details.card > summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+details.card[open] > summary { margin-bottom: 0.7rem; }
+details.agent-card > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  list-style: none;
+}
+details.agent-card > summary::-webkit-details-marker { display: none; }
+details.agent-card > summary::before {
+  content: "▸";
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+details.agent-card[open] > summary::before { content: "▾"; }
+.agent-summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.8rem;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+}
+.agent-handle { font-weight: 500; }
 label { display: grid; gap: 0.25rem; margin: 0.55rem 0; font-size: 0.95rem; }
 label.choice { display: flex; align-items: center; gap: 0.45rem; }
 input, select {

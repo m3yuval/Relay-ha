@@ -144,4 +144,135 @@ describe('mcp streamable http', () => {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
   });
+
+  it('advertises events in capabilities and on the events extension', async () => {
+    const test = await createTestApp();
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const agent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const response = await mcp(test.app, agent.token, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'dots', version: '1' } },
+      });
+      expect(response.statusCode).toBe(200);
+      const capabilities = json<{
+        result: { capabilities: { events?: unknown; extensions?: Record<string, unknown> } };
+      }>(response).result.capabilities;
+      expect(capabilities.events).toEqual({});
+      expect(capabilities.extensions?.['io.modelcontextprotocol/events']).toEqual({ listChanged: false });
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('sets webhook-id to the event id for subscription deliveries and retries', async () => {
+    const test = await createTestApp({ allowPrivateWebhooks: true, webhookMaxAttempts: 4 });
+    const attempts = new Map<string, number>();
+    const events: { body: string; headers: import('node:http').IncomingHttpHeaders }[] = [];
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        events.push({ body, headers: req.headers });
+        const parsed = JSON.parse(body) as { type?: string; challenge?: string; eventId?: string };
+        if (parsed.type === 'verification') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ challenge: parsed.challenge }));
+          return;
+        }
+        const id = String(parsed.eventId);
+        const count = (attempts.get(id) ?? 0) + 1;
+        attempts.set(id, count);
+        if (count < 2) {
+          res.writeHead(500);
+          res.end('later');
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const bob = await registerAccount(test.app, { handle: 'bob', email: 'bob@example.com', display_name: 'Bob' });
+      const users = json<{ users: { id: string; handle: string }[] }>(await api(test.app, { url: '/api/admin/users', cookie: alice.cookie }));
+      await api(test.app, {
+        method: 'POST',
+        url: `/api/admin/users/${users.users.find((user) => user.handle === 'bob')?.id}/approve`,
+        cookie: alice.cookie,
+        body: {},
+      });
+      const bobLogin = await (await import('./helpers.js')).loginAccount(test.app, 'bob', bob.authenticator);
+      const aliceAgent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const bobAgent = await createAgentToken(test.app, bobLogin.cookie!, 'bob-bot', 'Bob Bot');
+      const aliceSession = await mcpSession(test.app, aliceAgent.token);
+      const bobSession = await mcpSession(test.app, bobAgent.token);
+      const secret = `whsec_${randomBytes(32).toString('base64')}`;
+      const subscribed = await mcp(test.app, bobAgent.token, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'events/subscribe',
+        params: {
+          name: 'relay.message',
+          arguments: {},
+          delivery: { mode: 'webhook', url: `http://127.0.0.1:${port}/events`, secret },
+        },
+      }, bobSession);
+      expect(subscribed.statusCode).toBe(200);
+      await tool(test.app, aliceAgent.token, aliceSession, 'send_message', { to: 'bob-bot', body: 'wake' });
+      await waitFor(() => [...attempts.values()].some((count) => count >= 2));
+      const deliveries = events.filter((event) => !event.body.includes('verification'));
+      expect(deliveries.length).toBeGreaterThanOrEqual(2);
+      const ids = deliveries.map((event) => {
+        const payload = JSON.parse(event.body) as { eventId: string };
+        expect(event.headers['webhook-id']).toBe(payload.eventId);
+        return String(event.headers['webhook-id']);
+      });
+      expect(new Set(ids).size).toBe(1);
+      expect(ids[0]).toMatch(/^evt_/);
+    } finally {
+      await test.close();
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
+
+  it('returns -32015 when callback verification fails', async () => {
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ challenge: 'not-the-challenge' }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const agent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const session = await mcpSession(test.app, agent.token);
+      const secret = `whsec_${randomBytes(32).toString('base64')}`;
+      const subscribed = await mcp(test.app, agent.token, {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'events/subscribe',
+        params: {
+          name: 'relay.message',
+          arguments: {},
+          delivery: { mode: 'webhook', url: `http://127.0.0.1:${port}/events`, secret },
+        },
+      }, session);
+      expect(subscribed.statusCode).toBe(200);
+      expect(json<{ error: { code: number; message: string; data: { reason: string } } }>(subscribed).error).toEqual({
+        code: -32015,
+        message: 'Callback endpoint error',
+        data: { reason: 'challenge_failed' },
+      });
+    } finally {
+      await test.close();
+      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
 });

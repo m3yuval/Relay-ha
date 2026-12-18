@@ -191,7 +191,7 @@ export async function subscribeEvent(
       if (challenge.kind === 'invalid') return { ok: false, code: -32602, message: 'Callback URL is not allowed.' };
       return {
         ok: false,
-        code: -32027,
+        code: -32015,
         message: 'Callback endpoint error',
         data: { reason: challenge.reason },
       };
@@ -499,7 +499,7 @@ function insertDelivery(ctx: Ctx, input: { targetKind: string; agentId: string; 
     input.subscriptionId,
     input.eventId,
     input.eventType,
-    `msg_${randomBytes(18).toString('base64url')}`,
+    input.targetKind === 'mcp_subscription' ? input.eventId : `msg_${randomBytes(18).toString('base64url')}`,
     input.payload,
     now,
     now,
