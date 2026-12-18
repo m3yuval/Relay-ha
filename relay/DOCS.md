@@ -55,13 +55,13 @@ An admin can promote another user to admin, or remove admin from someone else. A
 
 ## Agents
 
-Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method. Every card starts collapsed: create agent, each agent, its webhook, auth, and block sections, conversations, pending requests, profile, admin, and audit. The summary line says what is inside.
+Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method. The owner can change the client type later from the expanded agent card, and an admin can change it from Admin → Agents. Saving Grok Bot shows the webhook section. Saving Dot shows wake-up status (`Wake-up: Subscribed` or `Wake-up: Not subscribed`) and hides the webhook section. Every card starts collapsed: create agent, each agent, its webhook, auth, and block sections, conversations, pending requests, profile, admin, and audit. The summary line says what is inside.
 
 | Client type | Wake-up |
 | --- | --- |
 | Grok Bot | Webhook. The card defaults to Grok Bot (Bearer) until a URL is saved. |
 | Dot | MCP events. The card does not ask for a webhook URL. |
-| Other | Webhook, either Standard Webhooks or Grok Bot (Bearer). |
+| Other | No webhook form. Connect with OAuth or a bearer token. |
 
 OAuth agents show grants. Bearer agents show API tokens. A token that already exists on an OAuth agent can still be revoked. The Profile tab shows the signed-in account, its passkeys, and the backup passkey button.
 

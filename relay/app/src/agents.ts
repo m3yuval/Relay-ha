@@ -350,6 +350,46 @@ export function testWebhook(ctx: Ctx, user: SessionUser, agentId: string): { del
   return { delivery_id: delivery ? text(delivery, 'id') : '' };
 }
 
+export function updateOwnedClientType(ctx: Ctx, user: SessionUser, agentId: string, input: unknown) {
+  const clientType = explicitClientType(input);
+  getOwnedAgent(ctx, user.id, agentId);
+  return writeClientType(ctx, user.id, agentId, clientType);
+}
+
+export function updateAdminClientType(ctx: Ctx, admin: SessionUser, agentId: string, input: unknown) {
+  const clientType = explicitClientType(input);
+  if (!get(ctx.db, 'SELECT id FROM agents WHERE id = ?', agentId)) throw new AppError(404, 'not_found', 'Agent not found.');
+  return writeClientType(ctx, admin.id, agentId, clientType);
+}
+
+function explicitClientType(input: unknown): ClientType {
+  if (typeof input !== 'string' || input.length === 0) {
+    throw new AppError(400, 'invalid_client_type', 'Client type must be grok_bot, dot, or other.');
+  }
+  return parseClientType(input);
+}
+
+function writeClientType(ctx: Ctx, actorId: string, agentId: string, clientType: ClientType) {
+  const now = Date.now();
+  run(ctx.db, 'UPDATE agents SET client_type = ?, updated_at = ? WHERE id = ?', clientType, now, agentId);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId,
+    targetType: 'agent',
+    targetId: agentId,
+    eventType: 'agent.updated',
+    status: 'ok',
+    meta: { client_type: clientType },
+  });
+  const row = get(ctx.db, 'SELECT * FROM agents WHERE id = ?', agentId);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  return {
+    ...publicAgent(summary(row)),
+    updated_at: iso(now),
+    wake_up: wakeUpFor(ctx, agentId),
+  };
+}
+
 export function setAdminAgentStatus(ctx: Ctx, admin: SessionUser, agentId: string, blocked: boolean): void {
   const row = get(ctx.db, 'SELECT id, status FROM agents WHERE id = ?', agentId);
   if (!row) throw new AppError(404, 'not_found', 'Agent not found.');

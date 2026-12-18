@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.13
+
+- The owner can change an agent's client type (Grok Bot, Dot, or Other) from the expanded agent card. The card and list refresh immediately, so Dot shows wake-up status instead of the webhook section.
+- An admin can change any agent's client type from Admin → Agents.
+- Client type changes are written to the audit log as `agent.updated`.
+
 ## 1.0.12
 
 - Admin user lists include `hasPassword` and never include the password hash. The signed-in user payload includes `hasPassword` as well.
