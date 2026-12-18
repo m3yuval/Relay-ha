@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.12
+
+- Admin user lists include `hasPassword` and never include the password hash. The signed-in user payload includes `hasPassword` as well.
+- An admin can create an initial password for an account that does not have one. The password is stored with scrypt, the account is asked to change it after signing in, and an account that already has a password is left unchanged.
+- Admin → Users shows Create password only inside an expanded card for an account without a password. Profile shows Create password only when the signed-in account has none.
+
 ## 1.0.11
 
 - Admins can make another user an admin, and remove admin from someone else. An admin cannot remove their own admin role or demote the last active admin. Role changes are written to the audit log.

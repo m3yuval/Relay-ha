@@ -875,7 +875,15 @@ describe('role and password controls', () => {
       'fetch',
       vi.fn(async () =>
         jsonResponse({
-          user: { handle: 'alice', display_name: 'Alice', role: 'admin', status: 'active', has_password: hasPassword, must_change_password: false },
+          user: {
+            handle: 'alice',
+            display_name: 'Alice',
+            role: 'admin',
+            status: 'active',
+            hasPassword,
+            has_password: hasPassword,
+            must_change_password: false,
+          },
           passkeys: [],
         }),
       ),
@@ -887,6 +895,7 @@ describe('role and password controls', () => {
     expect(document.getElementById('view')?.textContent).toContain('New password');
     expect(document.getElementById('view')?.textContent).toContain('Confirm new password');
     expect(document.getElementById('view')?.textContent).not.toContain('Current password');
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Create password')).toBe(true);
     const setCard = [...document.querySelectorAll('#view details')].find((card) => card.querySelector('summary')?.textContent === 'Set a password');
     expect(setCard instanceof HTMLDetailsElement && setCard.open).toBe(false);
     hasPassword = true;
@@ -896,6 +905,8 @@ describe('role and password controls', () => {
     });
     expect(document.getElementById('view')?.textContent).toContain('Current password');
     expect(document.getElementById('view')?.textContent).toContain('Confirm new password');
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Create password')).toBe(false);
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Change password')).toBe(true);
   });
 
   it('links a temporary password notice to Profile', async () => {
@@ -929,5 +940,124 @@ describe('role and password controls', () => {
       expect(document.querySelector('#view .password-notice')?.textContent).toContain('temporary password');
       expect(document.getElementById('view')?.textContent).toContain('Change password');
     });
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Create password')).toBe(false);
+  });
+
+  it('shows Create password only when hasPassword is false', async () => {
+    shell();
+    location.hash = '#admin';
+    let bobHasPassword = false;
+    let meHasPassword = false;
+    const posts: { path: string; body: { password?: string; confirm_password?: string } }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/api/admin/users/usr_bob/password')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { password?: string; confirm_password?: string };
+          posts.push({ path, body });
+          bobHasPassword = true;
+          return jsonResponse({ ok: true });
+        }
+        const payload = path.endsWith('/api/me')
+          ? {
+              user: {
+                id: 'usr_alice',
+                handle: 'alice',
+                display_name: 'Alice',
+                role: 'admin',
+                status: 'active',
+                hasPassword: meHasPassword,
+                has_password: meHasPassword,
+                must_change_password: false,
+              },
+            }
+          : path.endsWith('/api/admin/users')
+            ? {
+                users: [
+                  {
+                    id: 'usr_alice',
+                    handle: 'alice',
+                    email: 'alice@example.com',
+                    display_name: 'Alice',
+                    role: 'admin',
+                    status: 'active',
+                    hasPassword: true,
+                  },
+                  {
+                    id: 'usr_bob',
+                    handle: 'bob',
+                    email: 'bob@example.com',
+                    display_name: 'Bob',
+                    role: 'user',
+                    status: 'active',
+                    hasPassword: bobHasPassword,
+                  },
+                ],
+              }
+            : path.endsWith('/api/admin/agents')
+              ? { agents: [] }
+              : path.endsWith('/api/auth/passkeys')
+                ? { passkeys: [] }
+                : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[aria-label="Users"]')?.textContent).toContain('Bob');
+    });
+    const userCards = () => [...document.querySelectorAll('[aria-label="Users"] details')];
+    for (const card of userCards()) expect(card instanceof HTMLDetailsElement && card.open).toBe(false);
+    const alice = () => userCards().find((card) => card.textContent?.includes('Alice'));
+    const bob = () => userCards().find((card) => card.textContent?.includes('Bob'));
+    const createButton = (card: Element | undefined) =>
+      [...(card?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Create password');
+    expect(createButton(alice())).toBeUndefined();
+    const opener = createButton(bob());
+    expect(opener).toBeTruthy();
+    const form = bob()?.querySelector('form.create-password-form');
+    expect(form instanceof HTMLFormElement).toBe(true);
+    if (!(form instanceof HTMLFormElement) || !opener) return;
+    expect(form.hidden).toBe(true);
+    opener.click();
+    expect(form.hidden).toBe(false);
+    expect(opener.hidden).toBe(true);
+    expect(form.textContent).toContain('New password');
+    expect(form.textContent).toContain('Confirm password');
+    form.querySelector<HTMLButtonElement>('button[type="button"]')?.click();
+    expect(form.hidden).toBe(true);
+    expect(opener.hidden).toBe(false);
+    opener.click();
+    const inputs = [...form.querySelectorAll('input')];
+    expect(inputs).toHaveLength(2);
+    for (const input of inputs) input.value = 'created-pass-1';
+    form.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    await vi.waitFor(() => {
+      expect(createButton(bob())).toBeUndefined();
+    });
+    expect(posts).toEqual([
+      { path: '/api/admin/users/usr_bob/password', body: { password: 'created-pass-1', confirm_password: 'created-pass-1' } },
+    ]);
+    expect(createButton(alice())).toBeUndefined();
+    expect(bob() instanceof HTMLDetailsElement && bob()?.hasAttribute('open')).toBe(false);
+    expect(JSON.stringify(posts)).not.toMatch(/scrypt\$/);
+
+    meHasPassword = false;
+    document.querySelector<HTMLButtonElement>('[data-view="profile"]')?.click();
+    await vi.waitFor(() => {
+      expect(document.getElementById('view')?.textContent).toContain('Set a password');
+    });
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Create password')).toBe(true);
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Change password')).toBe(false);
+
+    meHasPassword = true;
+    document.querySelector<HTMLButtonElement>('[data-view="profile"]')?.click();
+    await vi.waitFor(() => {
+      expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Change password')).toBe(true);
+    });
+    expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Create password')).toBe(false);
+    expect(document.getElementById('view')?.textContent).toContain('Current password');
   });
 });
