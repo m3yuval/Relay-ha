@@ -2,7 +2,6 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { readUser, requireUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError } from './errors.js';
-import { contentSecurityPolicyForRedirect } from './csp.js';
 import { formOriginAllowed, uiBase, wantsJson } from './origin.js';
 import { approveAuthorization, authorizationServerMetadata, beginAuthorization, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
 import { asObject } from './validate.js';
@@ -49,7 +48,6 @@ export function registerPages(ctx: Ctx): void {
 async function authorizeGet(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
   const begun = await beginAuthorization(ctx, req, readUser(ctx, req));
   if (begun.type === 'redirect') return reply.redirect(begun.to.startsWith('http') ? begun.to : located(req, ctx, begun.to));
-  allowValidatedFormRedirect(reply, begun.redirectUri);
   if (wantsJson(req)) {
     return {
       request_id: begun.requestId,
@@ -75,15 +73,8 @@ async function authorizePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply)
   const body = asObject(req.body);
   if (!body) throw new AppError(400, 'invalid_request', 'Authorization approval is invalid.');
   const result = approveAuthorization(ctx, user, body);
-  allowValidatedFormRedirect(reply, result.redirect_to);
   if (wantsJson(req)) return result;
   return reply.redirect(result.redirect_to);
-}
-
-function allowValidatedFormRedirect(reply: FastifyReply, redirectUri: string): void {
-  const policy = contentSecurityPolicyForRedirect(redirectUri);
-  if (!policy) return;
-  reply.header('content-security-policy', policy);
 }
 
 function located(req: FastifyRequest, ctx: Ctx, path: string): string {

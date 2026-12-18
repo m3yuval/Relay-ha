@@ -1,53 +1,30 @@
-// Chrome and Safari apply CSP form-action to the redirect that follows a form POST.
-// The consent page and the approval response must name that validated target,
-// or the browser drops the 302 and the Approve button appears to do nothing.
+// Chrome enforces form-action on every hop of the redirect chain after a form
+// POST. An OAuth redirect_uri often continues to another host or a custom
+// scheme, and naming only the first origin blocks that later hop. GET and POST
+// /oauth/authorize therefore omit form-action. Every other response keeps
+// form-action 'self'.
 
-const BLOCKED_SCHEMES = new Set(['javascript:', 'data:', 'blob:', 'file:', 'filesystem:', 'vbscript:', 'about:']);
-const HTTPS_ORIGIN = /^https:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/;
-const HTTP_LOOPBACK_ORIGIN = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?$/;
-const CUSTOM_SCHEME = /^[a-z][a-z0-9+.-]*:$/;
+const DIRECTIVES_BEFORE_FORM_ACTION = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self'",
+  "connect-src 'self'",
+] as const;
 
-export function contentSecurityPolicy(formAction = "'self'"): string {
-  return `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action ${formAction}; frame-ancestors 'self'; base-uri 'self'`;
+const DIRECTIVES_AFTER_FORM_ACTION = ["frame-ancestors 'self'", "base-uri 'self'"] as const;
+
+function policy(includeFormAction: boolean): string {
+  const directives: string[] = [...DIRECTIVES_BEFORE_FORM_ACTION];
+  if (includeFormAction) directives.push("form-action 'self'");
+  directives.push(...DIRECTIVES_AFTER_FORM_ACTION);
+  return directives.join('; ');
 }
 
-export const CONTENT_SECURITY_POLICY = contentSecurityPolicy();
+export const CONTENT_SECURITY_POLICY = policy(true);
+export const AUTHORIZE_CONTENT_SECURITY_POLICY = policy(false);
 
-/**
- * CSP source for a redirect URI that OAuth has already accepted and stored.
- * http(s) contributes its origin; any other scheme contributes `scheme:` only.
- * Returns undefined when the extracted token contains whitespace or `;`, or
- * does not match an allowlisted origin or scheme, so it is never copied into
- * the header.
- */
-export function formActionSource(redirectUri: string): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(redirectUri);
-  } catch {
-    return undefined;
-  }
-  if (url.username || url.password) return undefined;
-
-  if (url.protocol === 'https:' || url.protocol === 'http:') {
-    const source = url.origin;
-    if (!safeCspToken(source)) return undefined;
-    if (url.protocol === 'https:' && HTTPS_ORIGIN.test(source)) return source;
-    if (url.protocol === 'http:' && HTTP_LOOPBACK_ORIGIN.test(source)) return source;
-    return undefined;
-  }
-
-  const source = url.protocol;
-  if (!safeCspToken(source) || BLOCKED_SCHEMES.has(source) || !CUSTOM_SCHEME.test(source)) return undefined;
-  return source;
-}
-
-export function contentSecurityPolicyForRedirect(redirectUri: string): string | undefined {
-  const source = formActionSource(redirectUri);
-  if (!source) return undefined;
-  return contentSecurityPolicy(`'self' ${source}`);
-}
-
-function safeCspToken(source: string): boolean {
-  return source.length > 0 && source !== 'null' && !/[\s;]/.test(source);
+export function contentSecurityPolicyForRequest(url: string): string {
+  const path = new URL(url, 'http://relay.local').pathname;
+  return path === '/oauth/authorize' ? AUTHORIZE_CONTENT_SECURITY_POLICY : CONTENT_SECURITY_POLICY;
 }
