@@ -21,7 +21,7 @@ export async function getLimited(
   rawUrl: string,
   options: { allowPrivate: boolean; requireHttps: boolean },
 ): Promise<PostResult> {
-  return sendOutbound('GET', rawUrl, '', { accept: 'application/json' }, options);
+  return sendOutbound('GET', rawUrl, '', { accept: 'application/json', 'user-agent': 'Relay/1.0' }, options);
 }
 
 async function sendOutbound(

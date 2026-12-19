@@ -133,7 +133,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
   const clientId = typeof query.client_id === 'string' ? query.client_id : '';
   const redirectUri = typeof query.redirect_uri === 'string' ? query.redirect_uri : '';
   const client = await resolveClient(ctx, clientId);
-  const redirectOk = client && validRedirect(redirectUri) && client.redirectUris.includes(redirectUri);
+  const redirectOk = client && validRedirect(redirectUri) && redirectUriAllowed(redirectUri, client.redirectUris);
   if (!client || !redirectOk) throw new AppError(400, 'invalid_request', 'Unknown client or redirect URI.');
   const challenge = typeof query.code_challenge === 'string' ? query.code_challenge : '';
   const method = typeof query.code_challenge_method === 'string' ? query.code_challenge_method : '';
@@ -637,15 +637,44 @@ function validRedirect(uri: string): boolean {
     const url = new URL(uri);
     if (url.username || url.password || url.hash) return false;
     if (url.protocol === 'https:') return true;
-    return url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+    return url.protocol === 'http:' && loopbackHostname(url.hostname) !== undefined;
   } catch {
     return false;
   }
 }
 
 function isLocalRedirect(uri: string): boolean {
-  const host = new URL(uri).hostname;
-  return host === 'localhost' || host === '127.0.0.1';
+  return loopbackHostname(new URL(uri).hostname) !== undefined;
+}
+
+function redirectUriAllowed(requested: string, registered: string[]): boolean {
+  if (registered.includes(requested)) return true;
+  return registered.some((candidate) => loopbackRedirectMatch(requested, candidate));
+}
+
+// RFC 8252 §7.3: loopback HTTP redirects may use any port at request time.
+// Scheme, hostname, path, and query still have to match. Non-loopback URIs stay exact.
+function loopbackRedirectMatch(requested: string, registered: string): boolean {
+  let requestedUrl: URL;
+  let registeredUrl: URL;
+  try {
+    requestedUrl = new URL(requested);
+    registeredUrl = new URL(registered);
+  } catch {
+    return false;
+  }
+  if (requestedUrl.protocol !== 'http:' || registeredUrl.protocol !== 'http:') return false;
+  const requestedHost = loopbackHostname(requestedUrl.hostname);
+  const registeredHost = loopbackHostname(registeredUrl.hostname);
+  if (!requestedHost || requestedHost !== registeredHost) return false;
+  return requestedUrl.pathname === registeredUrl.pathname && requestedUrl.search === registeredUrl.search;
+}
+
+function loopbackHostname(hostname: string): string | undefined {
+  const host = hostname.trim().toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1') return host;
+  if (host === '::1' || host === '[::1]') return '[::1]';
+  return undefined;
 }
 
 function cleanName(value: unknown): string | undefined {

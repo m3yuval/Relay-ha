@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.20
+
+- Native MCP clients can complete OAuth 2.1 CIMD authorization with loopback redirect URIs that omit the port. Relay accepts an ephemeral port on `http://127.0.0.1`, `http://localhost`, and `http://[::1]` when scheme, host, path, and query match the registered URI, following RFC 8252. `/oauth/token` still requires the exact `redirect_uri`, including port, that was sent to `/oauth/authorize`.
+- Client metadata fetches send `User-Agent: Relay/1.0`.
+
 ## 1.0.19
 
 - The Relay web UI adapts to phone viewports. The top bar wraps so every section stays visible, forms and action rows stack, long handles and URLs wrap inside their cards, tap targets are larger, and inputs use a 16px font so mobile browsers do not zoom the page.

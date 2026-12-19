@@ -240,6 +240,146 @@ describe('oauth 2.1', () => {
     }
   });
 
+  it('authorizes a native CIMD client with ephemeral loopback ports', async () => {
+    const seen = { userAgent: '' };
+    const metadata = await cimdServer(
+      {
+        client_uri: 'https://app.example.com/desktop',
+        application_type: 'native',
+        client_name: 'Desktop Client',
+        redirect_uris: ['http://127.0.0.1/callback/xyz', 'http://localhost/callback/xyz', 'http://[::1]/callback/xyz'],
+        token_endpoint_auth_method: 'none',
+        token_endpoint_auth_methods_supported: ['none'],
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+      },
+      seen,
+    );
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      expect(seen.userAgent).toBe('');
+
+      for (const redirectUri of [
+        'http://127.0.0.1:54321/callback/xyz',
+        'http://localhost:54321/callback/xyz',
+        'http://[::1]:54321/callback/xyz',
+      ]) {
+        const issued = await completeNativeGrant(test.app, alice.cookie!, metadata.clientId, redirectUri);
+        expect(issued.statusCode).toBe(200);
+        const tokens = json<{ access_token: string; token_type: string }>(issued);
+        expect(tokens.token_type).toBe('Bearer');
+        const authed = await mcp(test.app, tokens.access_token, {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'desktop', version: '1' } },
+        });
+        expect(authed.statusCode).toBe(200);
+      }
+      expect(seen.userAgent).toBe('Relay/1.0');
+
+      const { challenge } = pkce();
+      for (const redirectUri of [
+        'http://127.0.0.1:54321/other',
+        'http://127.0.0.1:54321/callback/xyz?extra=1',
+        'http://localhost:54321/callback/other',
+        'http://127.0.0.1:54321/callback/xyz/extra',
+      ]) {
+        const denied = await api(test.app, {
+          url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(metadata.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+          cookie: alice.cookie,
+          headers: { accept: 'application/json' },
+        });
+        expect(denied.statusCode).toBe(400);
+        expect(json(denied).error).toBe('invalid_request');
+      }
+    } finally {
+      await test.close();
+      await metadata.stop();
+    }
+  });
+
+  it('rejects a non-loopback redirect URI with a different port', async () => {
+    const test = await createTestApp();
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const registered = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/register',
+        body: {
+          client_name: 'Example Client',
+          redirect_uris: ['https://app.example.com/cb'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+      expect(registered.statusCode).toBe(200);
+      const clientId = json<{ client_id: string }>(registered).client_id;
+      const { challenge } = pkce();
+      const denied = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('https://app.example.com:8443/cb')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(denied.statusCode).toBe(400);
+      expect(json(denied).error).toBe('invalid_request');
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('rejects a token request whose redirect URI port differs from authorize', async () => {
+    const metadata = await cimdServer({
+      client_name: 'Desktop Client',
+      application_type: 'native',
+      redirect_uris: ['http://127.0.0.1/callback/xyz', 'http://localhost/callback/xyz'],
+      token_endpoint_auth_method: 'none',
+    });
+    const test = await createTestApp({ allowPrivateWebhooks: true });
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const { verifier, challenge } = pkce();
+      const redirectUri = 'http://127.0.0.1:54321/callback/xyz';
+      const authorize = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(metadata.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=native`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      expect(authorize.statusCode).toBe(200);
+      const consent = json<{ request_id: string; agents: { id: string }[] }>(authorize);
+      const approved = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+      });
+      expect(approved.statusCode).toBe(200);
+      const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
+      const mismatched = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/token',
+        headers: { host: 'localhost', 'content-type': 'application/json' },
+        payload: {
+          grant_type: 'authorization_code',
+          code,
+          redirect_uri: 'http://127.0.0.1:54322/callback/xyz',
+          client_id: metadata.clientId,
+          code_verifier: verifier,
+          resource: 'http://localhost/mcp',
+        },
+      });
+      expect(mismatched.statusCode).toBe(400);
+      expect(json(mismatched).error).toBe('invalid_grant');
+    } finally {
+      await test.close();
+      await metadata.stop();
+    }
+  });
+
   it('rejects a CIMD client that does not support none', async () => {
     const onlyPrivate = await cimdServer({
       client_name: 'Private Client',
@@ -650,8 +790,52 @@ async function beginConsent(app: Parameters<typeof api>[0]) {
   return { cookie: alice.cookie!, requestId: consent.request_id, agentId: consent.agents[0]?.id ?? '' };
 }
 
-async function cimdServer(document: Record<string, unknown>) {
+async function completeNativeGrant(
+  app: Parameters<typeof api>[0],
+  cookie: string,
+  clientId: string,
+  redirectUri: string,
+) {
+  const { verifier, challenge } = pkce();
+  const authorize = await api(app, {
+    url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=native`,
+    cookie,
+    headers: { accept: 'application/json' },
+  });
+  expect(authorize.statusCode).toBe(200);
+  const consent = json<{ request_id: string; redirect_host: string; agents: { id: string }[] }>(authorize);
+  expect(consent.redirect_host).toBe(new URL(redirectUri).host);
+  const approved = await api(app, {
+    method: 'POST',
+    url: '/oauth/authorize',
+    cookie,
+    headers: { accept: 'application/json' },
+    body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id, replace: true },
+  });
+  expect(approved.statusCode).toBe(200);
+  const redirected = new URL(json<{ redirect_to: string }>(approved).redirect_to);
+  expect(`${redirected.protocol}//${redirected.host}${redirected.pathname}`).toBe(
+    `${new URL(redirectUri).protocol}//${new URL(redirectUri).host}${new URL(redirectUri).pathname}`,
+  );
+  const code = redirected.searchParams.get('code') ?? '';
+  return app.inject({
+    method: 'POST',
+    url: '/oauth/token',
+    headers: { host: 'localhost', 'content-type': 'application/json' },
+    payload: {
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: 'http://localhost/mcp',
+    },
+  });
+}
+
+async function cimdServer(document: Record<string, unknown>, seen?: { userAgent: string }) {
   const server = createServer((req, res) => {
+    if (seen) seen.userAgent = String(req.headers['user-agent'] ?? '');
     const address = server.address() as AddressInfo;
     const clientId = `http://127.0.0.1:${address.port}${req.url ?? ''}`;
     res.writeHead(200, { 'content-type': 'application/json' });
