@@ -65,6 +65,18 @@ export function generateWhsec(): string {
   return `whsec_${randomBytes(32).toString('base64')}`;
 }
 
+export function generateHmacWhsec(): string {
+  return `whsec_${randomBytes(32).toString('hex')}`;
+}
+
+export const HMAC_SIGNATURE_HEADER = 'X-Relay-Signature';
+export const HMAC_SIGNATURE_FORMAT = 't=<unix_seconds>,v1=<hex_hmac_sha256>';
+
+export function hmacSignatureHeader(secret: string, body: string, timestamp = Math.floor(Date.now() / 1000)): string {
+  const v1 = createHmac('sha256', secret).update(`${timestamp}.${body}`, 'utf8').digest('hex');
+  return `t=${timestamp},v1=${v1}`;
+}
+
 export function parseWhsec(secret: string): Buffer | null {
   if (!secret.startsWith('whsec_')) return null;
   const encoded = secret.slice('whsec_'.length);
@@ -427,7 +439,7 @@ type DeliveryTarget = {
   url: string;
   secret: string;
   subscriptionId: string | null;
-  authMode: 'signature' | 'bearer';
+  authMode: 'signature' | 'bearer' | 'hmac';
 };
 
 function resolveTarget(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): DeliveryTarget | { ok: false; reason: string } {
@@ -447,7 +459,7 @@ function resolveTarget(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>): Deli
         url: decryptString(ctx.masterKey, Buffer.from(urlBlob)),
         secret: decryptString(ctx.masterKey, Buffer.from(secretBlob)),
         subscriptionId: null,
-        authMode: maybeText(agent, 'webhook_auth_mode') === 'bearer' ? 'bearer' : 'signature',
+        authMode: agentWebhookAuthMode(maybeText(agent, 'webhook_auth_mode')),
       };
     }
     const sub = get(ctx.db, 'SELECT * FROM mcp_subscriptions WHERE id = ?', text(job, 'subscription_id'));
@@ -473,9 +485,22 @@ function deliveryHeaders(target: DeliveryTarget, webhookId: string, body: string
       'x-relay-delivery-id': webhookId,
     };
   }
+  if (target.authMode === 'hmac') {
+    return {
+      'content-type': 'application/json',
+      'user-agent': 'Relay/1.0',
+      'x-relay-signature': hmacSignatureHeader(target.secret, body),
+    };
+  }
   const headers = signHeaders(target.secret, webhookId, body);
   if (target.subscriptionId) headers['x-mcp-subscription-id'] = target.subscriptionId;
   return headers;
+}
+
+function agentWebhookAuthMode(value: string | null): 'signature' | 'bearer' | 'hmac' {
+  if (value === 'bearer') return 'bearer';
+  if (value === 'hmac') return 'hmac';
+  return 'signature';
 }
 
 function blobOf(row: NonNullable<ReturnType<typeof get>>, key: string): Buffer {

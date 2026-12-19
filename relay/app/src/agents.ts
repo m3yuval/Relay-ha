@@ -8,7 +8,14 @@ import { atHandle, iso, newId, newToken, sha256Hex, tokenHint } from './ids.js';
 import { consume } from './rate.js';
 import { assessDestination } from './ssrf.js';
 import { normalizeDisplayName, normalizeHandle, normalizeLabel } from './validate.js';
-import { enqueueWake, generateWhsec, type Wake } from './webhooks.js';
+import {
+  enqueueWake,
+  generateHmacWhsec,
+  generateWhsec,
+  HMAC_SIGNATURE_FORMAT,
+  HMAC_SIGNATURE_HEADER,
+  type Wake,
+} from './webhooks.js';
 
 const WEBHOOK_SECRET_MIN = 16;
 const WEBHOOK_SECRET_MAX = 512;
@@ -286,6 +293,7 @@ export async function configureAgentWebhook(
   input: {
     webhook_url?: unknown;
     webhook_secret?: unknown;
+    auth_mode?: unknown;
     enabled?: unknown;
     agent_id?: unknown;
     handle?: unknown;
@@ -306,24 +314,46 @@ export async function configureAgentWebhook(
     throw new AppError(400, 'invalid_enabled', 'enabled must be true or false.');
   }
   const actor: WebhookActor = { actorType: 'agent', actorId: agentId };
-  if (input.enabled === false) {
-    await writeWebhook(ctx, agentId, '', undefined, undefined, actor);
+  const clearing =
+    input.enabled === false ||
+    input.webhook_url === null ||
+    input.webhook_url === undefined ||
+    (typeof input.webhook_url === 'string' && !input.webhook_url.trim());
+  if (clearing) {
+    await clearWebhook(ctx, agentId, actor);
+    return { ok: true as const, configured: false as const };
+  }
+  if (typeof input.webhook_url !== 'string') {
+    throw new AppError(400, 'invalid_url', 'webhook_url is required unless the webhook is cleared.');
+  }
+  const provided = providedWebhookSecret(input.webhook_secret);
+  const requested = requestedConfigureAuthMode(input.auth_mode);
+  const authMode = requested ?? (provided ? 'bearer' : 'hmac');
+  if (authMode === 'hmac') {
+    const saved = await writeHmacWebhook(ctx, agentId, input.webhook_url.trim(), actor);
     return {
-      configured: false,
-      enabled: false,
-      webhook_url: null,
-      webhook_auth_mode: 'signature' as const,
-      webhook_secret_set: false,
+      ok: true as const,
+      configured: true as const,
+      webhook_url: saved.url,
+      auth_mode: 'hmac' as const,
+      signature_header: HMAC_SIGNATURE_HEADER,
+      signature_format: HMAC_SIGNATURE_FORMAT,
+      signing_secret: saved.secret,
     };
   }
-  if (typeof input.webhook_url !== 'string' || !input.webhook_url.trim()) {
-    throw new AppError(400, 'invalid_url', 'webhook_url is required unless the webhook is disabled.');
+  if (!provided) {
+    const existing = get(ctx.db, 'SELECT webhook_secret_enc, webhook_auth_mode FROM agents WHERE id = ?', agentId);
+    const existingMode = webhookAuthMode(existing ? maybeText(existing, 'webhook_auth_mode') : null);
+    if (!(existing && maybeBlob(existing, 'webhook_secret_enc') && existingMode === 'bearer')) {
+      throw new AppError(400, 'secret_required', 'Bearer webhooks require a webhook key.');
+    }
   }
   const saved = await writeWebhook(ctx, agentId, input.webhook_url.trim(), input.webhook_secret, 'bearer', actor);
   return {
-    configured: true,
-    enabled: true,
+    ok: true as const,
+    configured: true as const,
     webhook_url: saved.url,
+    auth_mode: 'bearer' as const,
     webhook_auth_mode: 'bearer' as const,
     webhook_secret_set: true,
   };
@@ -338,9 +368,32 @@ async function writeWebhook(
   actor: WebhookActor,
 ) {
   if (urlInput === null || urlInput === '') {
+    await clearWebhook(ctx, agentId, actor);
+    return { url: null, secret: null, webhook_auth_mode: 'bearer' as const };
+  }
+  if (typeof urlInput !== 'string') throw new AppError(400, 'invalid_url', 'Webhook URL is invalid.');
+  const provided = providedWebhookSecret(secretInput);
+  const requestedMode = requestedAuthMode(authModeInput);
+  const existing = get(ctx.db, 'SELECT webhook_url_enc, webhook_secret_enc, webhook_auth_mode FROM agents WHERE id = ?', agentId);
+  const existingEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
+  const existingUrl = existing ? maybeBlob(existing, 'webhook_url_enc') : null;
+  const existingMode = webhookAuthMode(existing ? maybeText(existing, 'webhook_auth_mode') : null);
+  const authMode =
+    requestedMode ?? (impliesBearer(secretInput) ? 'bearer' : existingUrl ? existingMode : 'signature');
+  if (authMode === 'hmac') {
+    if (!existingEnc || existingMode !== 'hmac') {
+      throw new AppError(400, 'invalid_auth_mode', 'HMAC webhooks are configured by the agent.');
+    }
+    const assessment = await assessDestination(urlInput, {
+      allowPrivate: ctx.config.allowPrivateWebhooks,
+      requireHttps: !ctx.config.allowPrivateWebhooks,
+    });
+    if (!assessment.ok) throw new AppError(400, assessment.reason, 'Webhook URL is not allowed.');
     run(
       ctx.db,
-      `UPDATE agents SET webhook_url_enc = NULL, webhook_secret_enc = NULL, webhook_auth_mode = 'signature', updated_at = ? WHERE id = ?`,
+      'UPDATE agents SET webhook_url_enc = ?, webhook_auth_mode = ?, updated_at = ? WHERE id = ?',
+      encryptString(ctx.masterKey, assessment.url.toString()),
+      'hmac',
       Date.now(),
       agentId,
     );
@@ -350,18 +403,12 @@ async function writeWebhook(
       targetType: 'agent',
       targetId: agentId,
       eventType: 'webhook.configured',
-      status: 'cleared',
+      status: 'ok',
+      meta: { host: assessment.url.hostname },
     });
-    return { url: null, secret: null, webhook_auth_mode: 'signature' as const };
+    return { url: assessment.url.toString(), secret: null, webhook_auth_mode: 'hmac' as const };
   }
-  if (typeof urlInput !== 'string') throw new AppError(400, 'invalid_url', 'Webhook URL is invalid.');
-  const provided = providedWebhookSecret(secretInput);
-  const requestedMode = requestedAuthMode(authModeInput);
-  const existing = get(ctx.db, 'SELECT webhook_secret_enc, webhook_auth_mode FROM agents WHERE id = ?', agentId);
-  const existingEnc = existing ? maybeBlob(existing, 'webhook_secret_enc') : null;
-  const existingMode = webhookAuthMode(existing ? maybeText(existing, 'webhook_auth_mode') : null);
-  const authMode = requestedMode ?? (impliesBearer(secretInput) ? 'bearer' : existingMode);
-  if (authMode === 'bearer' && !provided && !existingEnc) {
+  if (authMode === 'bearer' && !provided && !(existingEnc && existingMode === 'bearer')) {
     throw new AppError(400, 'secret_required', 'Bearer webhooks require a webhook key.');
   }
   const assessment = await assessDestination(urlInput, {
@@ -373,8 +420,10 @@ async function writeWebhook(
   let secretEnc: Buffer;
   if (provided) {
     secretEnc = encryptString(ctx.masterKey, provided);
-  } else if (existingEnc) {
+  } else if (existingEnc && (authMode !== 'bearer' || existingMode === 'bearer')) {
     secretEnc = existingEnc;
+  } else if (authMode === 'bearer') {
+    throw new AppError(400, 'secret_required', 'Bearer webhooks require a webhook key.');
   } else {
     secret = generateWhsec();
     secretEnc = encryptString(ctx.masterKey, secret);
@@ -400,10 +449,59 @@ async function writeWebhook(
   return { url: assessment.url.toString(), secret, webhook_auth_mode: authMode };
 }
 
-export function rotateWebhookSecret(ctx: Ctx, user: SessionUser, agentId: string): { secret: string } {
-  const row = get(ctx.db, 'SELECT webhook_url_enc FROM agents WHERE id = ? AND owner_user_id = ?', agentId, user.id);
+async function writeHmacWebhook(ctx: Ctx, agentId: string, urlInput: string, actor: WebhookActor) {
+  const assessment = await assessDestination(urlInput, {
+    allowPrivate: ctx.config.allowPrivateWebhooks,
+    requireHttps: !ctx.config.allowPrivateWebhooks,
+  });
+  if (!assessment.ok) throw new AppError(400, assessment.reason, 'Webhook URL is not allowed.');
+  const secret = generateHmacWhsec();
+  run(
+    ctx.db,
+    'UPDATE agents SET webhook_url_enc = ?, webhook_secret_enc = ?, webhook_auth_mode = ?, updated_at = ? WHERE id = ?',
+    encryptString(ctx.masterKey, assessment.url.toString()),
+    encryptString(ctx.masterKey, secret),
+    'hmac',
+    Date.now(),
+    agentId,
+  );
+  audit(ctx.db, {
+    actorType: actor.actorType,
+    actorId: actor.actorId,
+    targetType: 'agent',
+    targetId: agentId,
+    eventType: 'webhook.configured',
+    status: 'ok',
+    meta: { host: assessment.url.hostname },
+  });
+  return { url: assessment.url.toString(), secret };
+}
+
+async function clearWebhook(ctx: Ctx, agentId: string, actor: WebhookActor): Promise<void> {
+  run(
+    ctx.db,
+    `UPDATE agents SET webhook_url_enc = NULL, webhook_secret_enc = NULL, webhook_auth_mode = 'bearer', updated_at = ? WHERE id = ?`,
+    Date.now(),
+    agentId,
+  );
+  audit(ctx.db, {
+    actorType: actor.actorType,
+    actorId: actor.actorId,
+    targetType: 'agent',
+    targetId: agentId,
+    eventType: 'webhook.configured',
+    status: 'cleared',
+  });
+}
+
+export function rotateWebhookSecret(ctx: Ctx, user: SessionUser, agentId: string): { secret: string | null } {
+  const row = get(ctx.db, 'SELECT webhook_url_enc, webhook_auth_mode FROM agents WHERE id = ? AND owner_user_id = ?', agentId, user.id);
   if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
   if (!maybeBlob(row, 'webhook_url_enc')) throw new AppError(409, 'webhook_missing', 'Set a webhook URL first.');
+  const mode = webhookAuthMode(maybeText(row, 'webhook_auth_mode'));
+  if (mode === 'hmac') {
+    throw new AppError(409, 'hmac_secret_hidden', 'HMAC signing secrets are issued once to the agent and are not shown in the UI.');
+  }
   const secret = generateWhsec();
   run(ctx.db, 'UPDATE agents SET webhook_secret_enc = ?, updated_at = ? WHERE id = ?', encryptString(ctx.masterKey, secret), Date.now(), agentId);
   audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.configured', status: 'rotated' });
@@ -662,14 +760,22 @@ function impliesBearer(input: unknown): boolean {
   return secret.startsWith('crsr_') || secret.startsWith('crsr-');
 }
 
-function requestedAuthMode(input: unknown): 'signature' | 'bearer' | undefined {
+function requestedAuthMode(input: unknown): 'signature' | 'bearer' | 'hmac' | undefined {
   if (input === undefined || input === null || input === '') return undefined;
-  if (input === 'signature' || input === 'bearer') return input;
-  throw new AppError(400, 'invalid_auth_mode', 'Webhook auth mode must be signature or bearer.');
+  if (input === 'signature' || input === 'bearer' || input === 'hmac') return input;
+  throw new AppError(400, 'invalid_auth_mode', 'Webhook auth mode must be hmac, bearer, or signature.');
 }
 
-function webhookAuthMode(value: string | null): 'signature' | 'bearer' {
-  return value === 'bearer' ? 'bearer' : 'signature';
+function requestedConfigureAuthMode(input: unknown): 'hmac' | 'bearer' | undefined {
+  if (input === undefined || input === null || input === '') return undefined;
+  if (input === 'hmac' || input === 'bearer') return input;
+  throw new AppError(400, 'invalid_auth_mode', 'Webhook auth mode must be hmac or bearer.');
+}
+
+function webhookAuthMode(value: string | null): 'signature' | 'bearer' | 'hmac' {
+  if (value === 'bearer') return 'bearer';
+  if (value === 'hmac') return 'hmac';
+  return 'signature';
 }
 
 function summary(row: Record<string, import('node:sqlite').SQLOutputValue>): AgentRow {

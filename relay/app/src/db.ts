@@ -140,7 +140,7 @@ CREATE TABLE agents (
   status TEXT NOT NULL CHECK (status IN ('active', 'blocked')),
   webhook_url_enc BLOB,
   webhook_secret_enc BLOB,
-  webhook_auth_mode TEXT NOT NULL DEFAULT 'signature',
+  webhook_auth_mode TEXT NOT NULL DEFAULT 'bearer',
   client_type TEXT NOT NULL DEFAULT 'grok_bot',
   auth_method TEXT NOT NULL DEFAULT 'oauth',
   created_at INTEGER NOT NULL,
@@ -388,6 +388,12 @@ export function migrate(db: DB): void {
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 6, Date.now());
     });
   }
+  if (schemaVersion(db) < 7) {
+    transaction(db, () => {
+      ensureWebhookAuthMode(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 7, Date.now());
+    });
+  }
 }
 
 function schemaVersion(db: DB): number {
@@ -397,9 +403,10 @@ function schemaVersion(db: DB): number {
 }
 
 function ensureWebhookAuthMode(db: DB): void {
+  if (!tableExists(db, 'agents')) return;
   const columns = all(db, 'PRAGMA table_info(agents)');
   if (columns.some((column) => column.name === 'webhook_auth_mode')) return;
-  db.exec(`ALTER TABLE agents ADD COLUMN webhook_auth_mode TEXT NOT NULL DEFAULT 'signature'`);
+  db.exec(`ALTER TABLE agents ADD COLUMN webhook_auth_mode TEXT NOT NULL DEFAULT 'bearer'`);
 }
 
 function ensureAgentKindColumns(db: DB): void {

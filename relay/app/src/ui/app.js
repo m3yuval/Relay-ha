@@ -474,7 +474,15 @@ function webhookSection(agent, detail, clientType) {
     el('option', { value: 'bearer', text: 'Grok Bot (Bearer)' }),
     el('option', { value: 'signature', text: 'Standard Webhooks (Generic)' }),
   );
-  const savedMode = detail.webhook_auth_mode === 'bearer' ? 'bearer' : 'signature';
+  const hmacStatus = el('p', {
+    class: 'muted',
+    hidden: detail.webhook_auth_mode !== 'hmac',
+    text: 'HMAC (X-Relay-Signature)',
+  });
+  if (detail.webhook_auth_mode === 'hmac') {
+    authMode.append(el('option', { value: 'hmac', text: 'HMAC (X-Relay-Signature)' }));
+  }
+  const savedMode = detail.webhook_auth_mode === 'bearer' || detail.webhook_auth_mode === 'hmac' ? detail.webhook_auth_mode : 'signature';
   authMode.value = !detail.webhook_url && clientType === 'grok_bot' ? 'bearer' : savedMode;
   const signingSecret = el('input', {
     type: 'password',
@@ -490,9 +498,13 @@ function webhookSection(agent, detail, clientType) {
   const test = el('button', { type: 'button', class: 'ghost', text: 'Test', hidden: !detail.webhook_url });
   function syncWebhookFields() {
     const bearer = authMode.value === 'bearer';
-    secretCaption.data = bearer ? 'Webhook key (starts with crsr...)' : 'Signing secret (optional — leave blank to auto-generate)';
+    const hmac = authMode.value === 'hmac';
+    hmacStatus.hidden = detail.webhook_auth_mode !== 'hmac';
+    secretCaption.data = bearer ? 'Webhook key (starts with crsr...)' : hmac ? 'HMAC signing secret is issued to the agent and is never shown here' : 'Signing secret (optional — leave blank to auto-generate)';
     signingSecret.placeholder = bearer ? 'crsr_...' : '';
-    rotate.hidden = bearer;
+    signingSecret.hidden = hmac && !bearer;
+    secretField.hidden = hmac && authMode.value === 'hmac';
+    rotate.hidden = bearer || hmac;
     if (detail.webhook_secret_set) {
       savedHint.hidden = false;
       savedHint.textContent = bearer
@@ -510,18 +522,23 @@ function webhookSection(agent, detail, clientType) {
     try {
       const saved = await api(`/api/agents/${agent.id}/webhook`, {
         method: 'PUT',
-        body: { url: url.value, secret: signingSecret.value, auth_mode: authMode.value },
+        body: { url: url.value, secret: signingSecret.value, auth_mode: provided ? 'bearer' : authMode.value },
       });
       signingSecret.value = '';
       detail.webhook_url = saved.url;
+      detail.webhook_auth_mode = saved.webhook_auth_mode;
       detail.webhook_secret_set = saved.url ? Boolean(provided || saved.secret || detail.webhook_secret_set) : false;
-      if (saved.webhook_auth_mode === 'bearer' || saved.webhook_auth_mode === 'signature') authMode.value = saved.webhook_auth_mode;
+      if (saved.webhook_auth_mode === 'bearer' || saved.webhook_auth_mode === 'signature' || saved.webhook_auth_mode === 'hmac') {
+        if (saved.webhook_auth_mode === 'hmac' && ![...authMode.options].some((option) => option.value === 'hmac')) {
+          authMode.append(el('option', { value: 'hmac', text: 'HMAC (X-Relay-Signature)' }));
+        }
+        authMode.value = saved.webhook_auth_mode;
+      }
       test.hidden = !saved.url;
       syncWebhookFields();
       if (saved.secret) secretOut.textContent = authMode.value === 'bearer' ? `Webhook key, copy now: ${saved.secret}` : `Signing secret, copy now: ${saved.secret}`;
       else if (!saved.url) secretOut.textContent = 'Webhook cleared.';
-      else if (provided && authMode.value === 'bearer') secretOut.textContent = 'Webhook saved. Deliveries will use the webhook key you entered.';
-      else if (provided) secretOut.textContent = 'Webhook saved. Deliveries will use the signing secret you entered.';
+      else if (provided) secretOut.textContent = 'Webhook saved. Deliveries will use the webhook key you entered.';
       else secretOut.textContent = 'Webhook saved.';
     } catch (error) {
       secretOut.textContent = error.message;
@@ -538,6 +555,7 @@ function webhookSection(agent, detail, clientType) {
   return [
     field('Webhook URL', url),
     field('Webhook type', authMode),
+    hmacStatus,
     secretField,
     savedHint,
     el('div', { class: 'row' }, [save, rotate, test]),

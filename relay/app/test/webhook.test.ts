@@ -200,13 +200,13 @@ describe('signed webhooks and SSRF', () => {
       expectSignatures(hook.hits[1]!.headers, hook.hits[1]!.body, custom);
 
       const cleared = json<{ url: null; secret: null; webhook_auth_mode: string }>(await put({ url: '' }));
-      expect(cleared).toEqual({ url: null, secret: null, webhook_auth_mode: 'signature' });
+      expect(cleared).toEqual({ url: null, secret: null, webhook_auth_mode: 'bearer' });
       const after = json<{ webhook_url: string | null; webhook_secret_set: boolean; webhook_auth_mode: string }>(
         await api(test.app, { url: `/api/agents/${agent.agent.id}`, cookie: alice.cookie }),
       );
       expect(after.webhook_url).toBeNull();
       expect(after.webhook_secret_set).toBe(false);
-      expect(after.webhook_auth_mode).toBe('signature');
+      expect(after.webhook_auth_mode).toBe('bearer');
       const missing = await api(test.app, {
         method: 'POST',
         url: `/api/agents/${agent.agent.id}/webhook/test`,
@@ -288,13 +288,13 @@ describe('bearer webhooks', () => {
       expectSignatures(hook.hits[2]!.headers, hook.hits[2]!.body, 'example-webhook-secret');
 
       const cleared = json<{ url: null; secret: null; webhook_auth_mode: string }>(await put({ url: null }));
-      expect(cleared).toEqual({ url: null, secret: null, webhook_auth_mode: 'signature' });
+      expect(cleared).toEqual({ url: null, secret: null, webhook_auth_mode: 'bearer' });
       const after = json<{ webhook_url: string | null; webhook_secret_set: boolean; webhook_auth_mode: string }>(
         await api(test.app, { url: `/api/agents/${agent.agent.id}`, cookie: alice.cookie }),
       );
       expect(after.webhook_url).toBeNull();
       expect(after.webhook_secret_set).toBe(false);
-      expect(after.webhook_auth_mode).toBe('signature');
+      expect(after.webhook_auth_mode).toBe('bearer');
     } finally {
       await test.close();
       await hook.stop();

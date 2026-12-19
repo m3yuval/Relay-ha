@@ -28,7 +28,7 @@ describe('webhook_auth_mode migration', () => {
     expect(auth).toBeTruthy();
     expect(String(auth?.type).toUpperCase()).toBe('TEXT');
     expect(Number(auth?.notnull)).toBe(1);
-    expect(String(auth?.dflt_value ?? '')).toContain('signature');
+    expect(String(auth?.dflt_value ?? '')).toContain('bearer');
     const clientType = column(db, 'client_type');
     const authMethod = column(db, 'auth_method');
     expect(String(clientType?.type).toUpperCase()).toBe('TEXT');
@@ -37,9 +37,9 @@ describe('webhook_auth_mode migration', () => {
     expect(String(authMethod?.type).toUpperCase()).toBe('TEXT');
     expect(Number(authMethod?.notnull)).toBe(1);
     expect(String(authMethod?.dflt_value ?? '')).toContain('oauth');
-    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(6);
+    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(7);
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
   });
 
@@ -67,13 +67,13 @@ describe('webhook_auth_mode migration', () => {
       VALUES ('agt_existing', 'usr_existing', 'existing-bot', 'Existing', 1, 'active', 1, 1);
     `);
     migrate(db);
-    expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_existing')?.webhook_auth_mode).toBe('signature');
+    expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_existing')?.webhook_auth_mode).toBe('bearer');
     expect(get(db, 'SELECT client_type, auth_method FROM agents WHERE id = ?', 'agt_existing')).toMatchObject({
       client_type: 'grok_bot',
       auth_method: 'oauth',
     });
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
   });
 
@@ -93,7 +93,40 @@ describe('webhook_auth_mode migration', () => {
     `);
     expect(() => migrate(db)).not.toThrow();
     expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_ready')?.webhook_auth_mode).toBe('signature');
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    db.close();
+  });
+
+  it('adds webhook_auth_mode with a bearer default on a v6 database that lacks the column', () => {
+    const db = tempDb();
+    db.exec(`
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY,
+        applied_at INTEGER NOT NULL
+      );
+      INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6);
+      CREATE TABLE agents (
+        id TEXT PRIMARY KEY,
+        owner_user_id TEXT NOT NULL,
+        handle TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        discoverable INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        webhook_url_enc BLOB,
+        webhook_secret_enc BLOB,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      INSERT INTO agents (id, owner_user_id, handle, display_name, discoverable, status, created_at, updated_at)
+      VALUES ('agt_legacy', 'usr_legacy', 'legacy-bot', 'Legacy', 1, 'active', 1, 1);
+    `);
+    migrate(db);
+    const auth = column(db, 'webhook_auth_mode');
+    expect(auth).toBeTruthy();
+    expect(String(auth?.dflt_value ?? '')).toContain('bearer');
+    expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_legacy')?.webhook_auth_mode).toBe('bearer');
+    migrate(db);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
   });
 });
@@ -152,7 +185,7 @@ describe('client_type and auth_method migration', () => {
     db.exec(`UPDATE agents SET auth_method = 'oauth' WHERE id = 'agt_token'`);
     migrate(db);
     expect(kind('agt_token')).toMatchObject({ auth_method: 'oauth' });
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
   });
 
@@ -232,7 +265,7 @@ describe('password columns migration', () => {
     expect(row).toMatchObject({ handle: 'alice', role: 'admin', password_hash: null, must_change_password: 0 });
     migrate(db);
     expect(get(db, 'SELECT password_hash FROM users WHERE id = ?', 'usr_alice')?.password_hash).toBeNull();
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
   });
 });
@@ -249,7 +282,7 @@ describe('google columns migration', () => {
     expect(String(google?.sql ?? '')).toMatch(/google_sub/);
     expect(String(google?.sql ?? '')).toMatch(/WHERE google_sub IS NOT NULL/);
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5, 6, 7]);
     db.close();
   });
 });

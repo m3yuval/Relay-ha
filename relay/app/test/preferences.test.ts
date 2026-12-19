@@ -7,6 +7,8 @@ describe('initialize instructions', () => {
   it('keeps core wake-up rules and adds configure_webhook only for an unconfigured Grok Bot agent', () => {
     const grok = sessionInstructions({ clientType: 'grok_bot', webhookConfigured: false });
     expect(grok).toContain('configure_webhook');
+    expect(grok).toContain('webhook_url');
+    expect(grok).toContain('X-Relay-Signature');
     expect(grok).not.toContain('configure_preferences');
     expect(grok.slice(0, 512)).toMatch(/relay\.message/);
     expect(grok.slice(0, 512)).not.toMatch(/webhook/i);
