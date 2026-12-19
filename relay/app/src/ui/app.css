@@ -305,9 +305,14 @@ a.tab.home-onboarding {
 .legal h2 { font-size: 1.02rem; font-weight: 500; }
 .auth-block + .auth-block { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
 .auth-block .section-label { margin: 0.1rem 0 0.45rem; }
+.auth-card { margin-top: 0.35rem; }
+.auth-card input { width: 100%; }
+.auth-card button { min-height: 2.4rem; }
 .password-notice p { margin: 0.2rem 0; }
 .password-notice a { color: var(--accent); font-weight: 500; }
 @media (max-width: 720px) {
   .home-grid { grid-template-columns: 1fr; }
   .home-head { align-items: stretch; flex-direction: column; }
+  .auth-card button { width: 100%; }
+  .handle-row { align-items: stretch; flex-direction: column; }
 }

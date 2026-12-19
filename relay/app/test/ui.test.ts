@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import type { FastifyRequest } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineConfig } from '../src/config.js';
-import { onboardingPage } from '../src/ui/html.js';
+import { loginPage, onboardingPage } from '../src/ui/html.js';
 
 const source = readFileSync('src/ui/app.js', 'utf8');
 
@@ -1007,6 +1007,18 @@ describe('onboarding guide', () => {
     expect(document.querySelector('nav.tabs')?.textContent ?? '').not.toContain('Onboarding');
     expect(document.querySelector('[data-onboard="dot"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector('[data-onboard="grok"]')?.getAttribute('aria-pressed')).toBe('false');
+  });
+});
+
+describe('login page', () => {
+  it('renders username, password, and passkey sign-in inline', () => {
+    const html = loginPage({ url: '/login', headers: {} } as FastifyRequest, defineConfig({ dataDir: '/tmp/relay-ui' }));
+    expect(html).toContain('id="login-form"');
+    expect(html).toContain('Username or email');
+    expect(html).toContain('name="password"');
+    expect(html).toContain('Sign in with passkey');
+    expect(html).not.toContain('<details');
+    expect(html).not.toContain('<summary>');
   });
 });
 

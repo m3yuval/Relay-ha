@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.15
+
+- The sign-in form is shown directly on the login page. Username, password, and passkey sign-in are visible without opening a card.
+- Register, Home, Agents, Admin, and Profile cards stay collapsed until they are opened.
+- OAuth consent lists only the signed-in user's agents, including for an admin, and rejects another user's agent on approval.
+- A connected agent is marked Connected. Allow does not rebind it. Replace, or an explicit replace confirmation, revokes the previous grant and issues a new authorization code.
+- A browser approval that tries to rebind a connected agent without Replace returns to the consent page with an error.
+
 ## 1.0.14
 
 - Public `/privacy` and `/terms` pages describe the self-hosted privacy model and instance terms.

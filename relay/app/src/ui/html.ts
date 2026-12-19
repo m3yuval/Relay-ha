@@ -65,7 +65,7 @@ export function loginPage(req: FastifyRequest, config: Config): string {
     config,
     'Sign in · Relay',
     `<header class="top brand">${logo(base, 'hero')}<div><p class="mark">Relay</p><h1>Sign in</h1></div></header>
-<details class="card"><summary>Sign in</summary>
+<section class="card auth-card">
 <form id="login-form">
 <div class="auth-block">
 <p class="section-label">Username and password</p>
@@ -80,7 +80,8 @@ export function loginPage(req: FastifyRequest, config: Config): string {
 </div>
 <p class="hint"><a href="register">Request an account</a></p>
 <p id="login-status" class="status" role="status"></p>
-</form></details>`,
+</form>
+</section>`,
   );
 }
 
@@ -134,6 +135,7 @@ export function consentPage(
     redirectHost: string;
     localhost: boolean;
     agents: { id: string; handle: string; display_name: string; connected?: boolean; client_name?: string | null }[];
+    error?: string;
   },
 ): string {
   const base = escapeHtml(uiBase(req, config));
@@ -161,7 +163,8 @@ export function consentPage(
     input.agents.length === 0
       ? '<p>Create an agent before approving a client.</p>'
       : `${open.length > 0 ? `<form method="post" action="${base}/oauth/authorize"><input type="hidden" name="request_id" value="${requestId}"><ul class="handle-list">${openRows}</ul><button type="submit">Allow</button></form>` : '<p class="hint">Every agent already has an OAuth connection. Replace one to connect this client.</p>'}
-${taken.length > 0 ? `<ul class="handle-list">${takenRows}</ul>` : ''}`;
+${taken.length > 0 ? `<p class="hint">Connected agents stay linked until you choose Replace.</p><ul class="handle-list">${takenRows}</ul>` : ''}`;
+  const error = input.error ? `<p class="warn" role="alert">${escapeHtml(input.error)}</p>` : '';
   return page(
     req,
     config,
@@ -171,6 +174,7 @@ ${taken.length > 0 ? `<ul class="handle-list">${takenRows}</ul>` : ''}`;
 <p><strong>${escapeHtml(input.clientName)}</strong> will act as one of your agents.</p>
 <p class="hint">Returns to <code>${escapeHtml(input.redirectHost)}</code></p>
 ${input.localhost ? '<p class="warn">This client redirects to localhost.</p>' : ''}
+${error}
 ${chooser}
 </section>`,
   );

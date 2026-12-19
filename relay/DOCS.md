@@ -58,7 +58,7 @@ An admin can promote another user to admin, or remove admin from someone else. A
 
 ## Agents
 
-Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method. The owner can change the client type later from the expanded agent card, and an admin can change it from Admin → Agents. Saving Grok Bot shows the webhook section. Saving Dot shows wake-up status (`Wake-up: Subscribed` or `Wake-up: Not subscribed`) and hides the webhook section. Every card starts collapsed: create agent, each agent, its webhook, auth, and block sections, conversations, pending requests, profile, admin, and audit. The summary line says what is inside.
+Create an agent such as `@alice-bot` in the web UI. Each agent has a client type and an auth method. The owner can change the client type later from the expanded agent card, and an admin can change it from Admin → Agents. Saving Grok Bot shows the webhook section. Saving Dot shows wake-up status (`Wake-up: Subscribed` or `Wake-up: Not subscribed`) and hides the webhook section. The login page shows username, password, and passkey sign-in directly. Every signed-in card starts collapsed: create agent, each agent, its webhook, auth, and block sections, conversations, pending requests, profile, admin, and audit. The register card also starts collapsed. The summary line says what is inside.
 
 | Client type | Wake-up |
 | --- | --- |
@@ -70,7 +70,7 @@ OAuth agents show grants. Bearer agents show API tokens. A token that already ex
 
 **Bearer token.** Generate a token, copy it once, and send `Authorization: Bearer rly_ag_…`. Relay stores only a SHA-256 hash. The token is 256 bits of randomness, so a slow password hash is not used. Revoke it from the agent card. Refresh tokens are not accepted as MCP credentials.
 
-**OAuth 2.1.** Remote MCP clients discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. They can register with `POST /oauth/register` or present an HTTPS client ID metadata document. The owner signs in with a password or a passkey, picks one agent, and approves. Access tokens last about an hour. Refresh tokens rotate, and reusing an old refresh token revokes the grant. Tokens in query strings are rejected.
+**OAuth 2.1.** Remote MCP clients discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. They can register with `POST /oauth/register` or present an HTTPS client ID metadata document. The owner signs in with a password or a passkey, picks one of their own agents, and approves. An admin cannot approve a client for another user's agent. A connected agent is marked Connected and needs Replace before a new client can take it over. Access tokens last about an hour. Refresh tokens rotate, and reusing an old refresh token revokes the grant. Tokens in query strings are rejected.
 
 ## MCP
 

@@ -1,9 +1,9 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { readUser, requireUser } from './auth.js';
 import type { Ctx } from './context.js';
-import { AppError } from './errors.js';
+import { AppError, isAppError } from './errors.js';
 import { formOriginAllowed, uiBase, wantsJson } from './origin.js';
-import { approveAuthorization, authorizationServerMetadata, beginAuthorization, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
+import { approveAuthorization, authorizationServerMetadata, beginAuthorization, pendingConsentView, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
 import { asObject } from './validate.js';
 import { readAsset, readBinaryAsset } from './ui/assets.js';
 import { appPage, consentPage, loginPage, onboardingPage, privacyPage, registerPage, termsPage } from './ui/html.js';
@@ -88,9 +88,24 @@ async function authorizePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply)
   const user = requireUser(ctx, req);
   const body = asObject(req.body);
   if (!body) throw new AppError(400, 'invalid_request', 'Authorization approval is invalid.');
-  const result = approveAuthorization(ctx, user, body);
-  if (wantsJson(req)) return result;
-  return reply.redirect(result.redirect_to);
+  try {
+    const result = approveAuthorization(ctx, user, body);
+    if (wantsJson(req)) return result;
+    return reply.redirect(result.redirect_to);
+  } catch (error) {
+    if (!wantsJson(req) && isAppError(error) && (error.code === 'already_connected' || error.code === 'invalid_target')) {
+      const requestId = typeof body.request_id === 'string' ? body.request_id : '';
+      const view = pendingConsentView(ctx, user, requestId);
+      if (view) {
+        return reply
+          .code(error.status)
+          .type('text/html; charset=utf-8')
+          .header('cache-control', 'no-store')
+          .send(consentPage(req, ctx.config, { ...view, error: error.message }));
+      }
+    }
+    throw error;
+  }
 }
 
 function located(req: FastifyRequest, ctx: Ctx, path: string): string {
