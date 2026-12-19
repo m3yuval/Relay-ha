@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.22
+
+- Creating a new agent asks for handle, display name, client type, and auth method. Webhook URL and secret are no longer collected during creation.
+- Existing Grok Bot agent cards still show a collapsed webhook section so the owner can inspect, rotate, or clear a webhook. Dot and Other agents still never show webhook UI.
+- Grok Bot agents can call the MCP tool `configure_webhook` to save or clear their own webhook. The tool reuses Relay HTTPS and SSRF checks, stores Bearer auth, and never returns the secret. Dot and Other agents do not see the tool, and a direct call is rejected.
+- MCP `initialize` instructions mention `configure_webhook` only for a Grok Bot agent whose webhook is not configured yet.
+- Grok Bot onboarding now creates a webhook routine and registers its URL and Bearer secret with `configure_webhook`, without asking the user to paste those values.
+- Language and approval policy moved out of the MCP server. Onboarding skills ask the two preference questions with the client's native question tool when available, then save the answers in the agent's own durable memory. `configure_preferences` and MCP Form Elicitation are no longer part of Relay.
+- Existing `agent_preferences` rows from 1.0.21 stay in SQLite and are ignored. Agent deletion still removes leftover preference rows when that table exists.
+
 ## 1.0.21
 
 - Onboarding can save per-agent language and approval preferences with `configure_preferences`. Clients that support MCP Form Elicitation get a structured form; other clients fall back to two chat questions and a second tool call.

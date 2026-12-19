@@ -82,10 +82,11 @@ describe('onboarding page', () => {
       expect(page.body).toContain('/app#profile');
       expect(page.body).toContain('read_inbox');
       expect(page.body).toContain('list_requests');
-      expect(page.body).toContain('Grok Bot (Bearer)');
+      expect(page.body).toContain('configure_webhook');
       expect(page.body).toContain('relay.message');
       expect(page.body).toContain('advertises wake-up instructions');
-      expect(page.body).toContain('configure_preferences');
+      expect(page.body).not.toContain('configure_preferences');
+      expect(page.body).toContain('language and approval policy');
       expect(page.body).toContain('verify that by hand');
       expect(page.body).toContain('chatgpt.com/plugins');
       expect(page.body).toContain('no client secret');

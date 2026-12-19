@@ -636,6 +636,9 @@ describe('google sso', () => {
       expect(authorize.statusCode).toBe(200);
       expect(authorize.body).toContain('Create your first agent');
       expect(authorize.body).toContain('name="handle"');
+      expect(authorize.body).toContain('name="display_name"');
+      expect(authorize.body).toContain('name="client_type"');
+      expect(authorize.body).not.toMatch(/webhook/i);
       const requestId = authorize.body.match(/name="request_id" value="([^"]+)"/)?.[1] ?? '';
       const created = await test.app.inject({
         method: 'POST',

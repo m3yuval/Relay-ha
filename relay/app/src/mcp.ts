@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { agentMcpProfile, configureAgentWebhook } from './agents.js';
 import type { Ctx } from './context.js';
 import { get, int, run, text } from './db.js';
 import { isAppError } from './errors.js';
@@ -17,39 +18,12 @@ import {
 } from './messaging.js';
 import { canonicalResource, header, originAllowed } from './origin.js';
 import { resolveBearer, sendUnauthorized } from './oauth.js';
-import {
-  PREFERENCES_ELICITATION_MESSAGE,
-  PREFERENCES_ELICITATION_SCHEMA,
-  clientSupportsFormElicitation,
-  elicitationFallbackText,
-  loadPreferences,
-  loadSessionCapabilities,
-  normalizeApprovalPolicy,
-  normalizeLanguage,
-  operatingInstructions,
-  savePreferences,
-  savedPreferencesText,
-  sessionInstructions,
-  type AgentPreferences,
-} from './preferences.js';
+import { sessionInstructions } from './preferences.js';
 import { asObject, boolField, clampLimit, strField } from './validate.js';
 import { listEventTypes, subscribeEvent, unsubscribeEvent } from './webhooks.js';
 
 const VERSIONS = ['2025-03-26', '2025-06-18', '2025-11-25'];
 const SESSION_TTL = 24 * 60 * 60 * 1000;
-const ELICITATION_TIMEOUT_MS = 5 * 60 * 1000;
-
-type PendingElicitation = {
-  sessionId: string;
-  agentId: string;
-  resolve: (outcome: ElicitationOutcome) => void;
-};
-
-type ElicitationOutcome =
-  | { action: 'accept'; content: Record<string, unknown> }
-  | { action: 'decline' | 'cancel' };
-
-const pendingElicitations = new Map<string, PendingElicitation>();
 
 const TOOLS = [
   {
@@ -157,28 +131,33 @@ const TOOLS = [
       properties: { message_id: { type: 'string' } },
     },
   },
-  {
-    name: 'configure_preferences',
-    title: 'Configure preferences',
-    description:
-      'Save Relay language and approval preferences for this agent. Call with no arguments to ask the user through MCP form elicitation when the client supports it. If elicitation is unavailable or declined, ask the two questions in chat and call again with language and approval_policy.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    inputSchema: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        language: {
-          type: 'string',
-          description: 'Hebrew, English, or Match user language.',
-        },
-        approval_policy: {
-          type: 'string',
-          description: 'always_ask, trusted_contacts_auto, or autonomous.',
-        },
+];
+
+const CONFIGURE_WEBHOOK_TOOL = {
+  name: 'configure_webhook',
+  title: 'Configure webhook',
+  description:
+    'Save or clear the Grok Bot webhook for this authenticated agent. Relay delivers wake-ups with Authorization: Bearer and the stored webhook secret. The secret is write-only and is never returned.',
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      webhook_url: {
+        type: 'string',
+        description: 'HTTPS webhook endpoint URL. Required unless enabled is false.',
+      },
+      webhook_secret: {
+        type: 'string',
+        description: 'Bearer webhook secret. Required the first time a webhook is enabled. Write-only.',
+      },
+      enabled: {
+        type: 'boolean',
+        description: 'Set false to clear the webhook. Defaults to true.',
       },
     },
   },
-];
+};
 
 export function registerMcp(ctx: Ctx): void {
   ctx.app.get('/mcp', async (req, reply) => stream(ctx, req, reply));
@@ -194,7 +173,6 @@ async function handlePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
   if (!message || message.jsonrpc !== '2.0') {
     return rpcError(reply, null, -32600, 'Invalid Request');
   }
-  if (isClientResponse(message)) return acceptClientResponse(ctx, req, principal, message, reply);
   if (typeof message.method !== 'string') {
     return rpcError(reply, null, -32600, 'Invalid Request');
   }
@@ -211,9 +189,6 @@ async function handlePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
   if (!session) return reply;
   const params = asObject(message.params) ?? {};
   try {
-    if (method === 'tools/call' && shouldElicitPreferences(ctx, req, session, params)) {
-      return elicitPreferences(ctx, reply, principal, session, id);
-    }
     const result = await dispatch(ctx, principal, method, params);
     return rpcOk(reply, id, result, session, wantsSse(req));
   } catch (error) {
@@ -236,7 +211,7 @@ async function handlePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
 
 async function dispatch(ctx: Ctx, principal: Principal, method: string, params: Record<string, unknown>): Promise<unknown> {
   if (method === 'ping') return {};
-  if (method === 'tools/list') return { tools: TOOLS };
+  if (method === 'tools/list') return { tools: toolsFor(ctx, principal) };
   if (method === 'tools/call') return callTool(ctx, principal, params);
   if (method === 'events/list') return listEventTypes();
   if (method === 'events/subscribe') {
@@ -257,7 +232,12 @@ async function dispatch(ctx: Ctx, principal: Principal, method: string, params: 
   throw Object.assign(new Error('Method not found'), { code: -32601 });
 }
 
-function callTool(ctx: Ctx, principal: Principal, params: Record<string, unknown>) {
+function toolsFor(ctx: Ctx, principal: Principal) {
+  const profile = agentMcpProfile(ctx, principal.agentId);
+  return profile.clientType === 'grok_bot' ? [...TOOLS, CONFIGURE_WEBHOOK_TOOL] : TOOLS;
+}
+
+async function callTool(ctx: Ctx, principal: Principal, params: Record<string, unknown>) {
   const name = strField(params, 'name');
   const args = asObject(params.arguments) ?? {};
   if (!name) throw Object.assign(new Error('Tool name is required.'), { code: -32602 });
@@ -290,173 +270,31 @@ function callTool(ctx: Ctx, principal: Principal, params: Record<string, unknown
     if (!messageId) throw Object.assign(new Error('message_id is required.'), { code: -32602 });
     return toolPayload(ackMessage(ctx, principal, messageId));
   }
-  if (name === 'configure_preferences') return configurePreferences(ctx, principal, args);
+  if (name === 'configure_webhook') return configureWebhook(ctx, principal, args);
   throw Object.assign(new Error('Unknown tool.'), { code: -32602 });
 }
 
-function configurePreferences(ctx: Ctx, principal: Principal, args: Record<string, unknown>) {
-  const languageProvided = args.language !== undefined;
-  const policyProvided = args.approval_policy !== undefined;
-  if (!languageProvided && !policyProvided) {
-    return preferenceToolResult(elicitationFallbackText('unavailable'), {
-      saved: false,
-      elicitation: 'unavailable',
-      instructions: operatingInstructions({
-        language: loadPreferences(ctx.db, principal.agentId)?.language ?? 'Match user language',
-        approvalPolicy: loadPreferences(ctx.db, principal.agentId)?.approvalPolicy ?? 'always_ask',
-      }),
-    });
-  }
-  const language = languageProvided ? normalizeLanguage(args.language) : undefined;
-  const approvalPolicy = policyProvided ? normalizeApprovalPolicy(args.approval_policy) : undefined;
-  if (languageProvided && !language) {
-    return preferenceToolResult('language must be Hebrew, English, or Match user language.', { error: 'invalid_language' }, true);
-  }
-  if (policyProvided && !approvalPolicy) {
-    return preferenceToolResult(
-      'approval_policy must be always_ask, trusted_contacts_auto, or autonomous.',
-      { error: 'invalid_approval_policy' },
-      true,
-    );
-  }
-  const saved = savePreferences(ctx.db, principal.agentId, { language, approvalPolicy });
-  return preferenceToolResult(savedPreferencesText(saved), preferencePayload(saved));
-}
-
-function shouldElicitPreferences(
-  ctx: Ctx,
-  req: FastifyRequest,
-  session: string,
-  params: Record<string, unknown>,
-): boolean {
-  if (strField(params, 'name') !== 'configure_preferences') return false;
-  const args = asObject(params.arguments) ?? {};
-  if (args.language !== undefined || args.approval_policy !== undefined) return false;
-  if (!acceptsEventStream(req)) return false;
-  return clientSupportsFormElicitation(loadSessionCapabilities(ctx, session));
-}
-
-async function elicitPreferences(
-  ctx: Ctx,
-  reply: FastifyReply,
-  principal: Principal,
-  session: string,
-  toolCallId: unknown,
-) {
-  const elicitationId = newId('elc');
-  reply.hijack();
-  reply.raw.writeHead(200, {
-    'content-type': 'text/event-stream',
-    'cache-control': 'no-cache',
-    connection: 'keep-alive',
-    'mcp-session-id': session,
+async function configureWebhook(ctx: Ctx, principal: Principal, args: Record<string, unknown>) {
+  const saved = await configureAgentWebhook(ctx, principal.agentId, {
+    webhook_url: args.webhook_url,
+    webhook_secret: args.webhook_secret,
+    enabled: args.enabled,
+    agent_id: args.agent_id,
+    handle: args.handle,
   });
-  writeSse(reply, {
-    jsonrpc: '2.0',
-    id: elicitationId,
-    method: 'elicitation/create',
-    params: {
-      mode: 'form',
-      message: PREFERENCES_ELICITATION_MESSAGE,
-      requestedSchema: PREFERENCES_ELICITATION_SCHEMA,
-    },
-  });
-  const outcome = await waitForElicitation(elicitationId, session, principal.agentId, reply);
-  const result = finishElicitation(ctx, principal, outcome);
-  writeSse(reply, { jsonrpc: '2.0', id: toolCallId, result });
-  if (!reply.raw.writableEnded) reply.raw.end();
-}
-
-function finishElicitation(ctx: Ctx, principal: Principal, outcome: ElicitationOutcome) {
-  if (outcome.action !== 'accept') {
-    return preferenceToolResult(elicitationFallbackText(outcome.action === 'decline' ? 'declined' : 'cancelled'), {
-      saved: false,
-      elicitation: outcome.action,
-    });
-  }
-  const language = normalizeLanguage(outcome.content.language);
-  const approvalPolicy = normalizeApprovalPolicy(outcome.content.approval_policy);
-  if (!language || !approvalPolicy) {
-    return preferenceToolResult(
-      'The elicitation form returned an invalid language or approval_policy. Ask the user in chat, then call configure_preferences with language and approval_policy.',
-      { saved: false, elicitation: 'accept', error: 'invalid_preferences' },
-      true,
-    );
-  }
-  const saved = savePreferences(ctx.db, principal.agentId, { language, approvalPolicy });
-  return preferenceToolResult(savedPreferencesText(saved), { ...preferencePayload(saved), elicitation: 'accept' });
-}
-
-function waitForElicitation(
-  elicitationId: string,
-  sessionId: string,
-  agentId: string,
-  reply: FastifyReply,
-): Promise<ElicitationOutcome> {
-  return new Promise((resolve) => {
-    const key = pendingKey(sessionId, elicitationId);
-    const timer = setTimeout(() => {
-      pendingElicitations.delete(key);
-      resolve({ action: 'cancel' });
-    }, ELICITATION_TIMEOUT_MS);
-    const finish = (outcome: ElicitationOutcome) => {
-      clearTimeout(timer);
-      pendingElicitations.delete(key);
-      resolve(outcome);
-    };
-    pendingElicitations.set(key, { sessionId, agentId, resolve: finish });
-    reply.raw.on('close', () => {
-      if (pendingElicitations.has(key)) finish({ action: 'cancel' });
-    });
+  const text = saved.enabled
+    ? `Webhook configured for ${saved.webhook_url}. Incoming messages can wake this Grok Bot agent.`
+    : 'Webhook disabled for this Grok Bot agent.';
+  return toolTextResult(text, {
+    configured: saved.configured,
+    enabled: saved.enabled,
+    webhook_url: saved.webhook_url,
+    webhook_auth_mode: saved.webhook_auth_mode,
+    webhook_secret_set: saved.webhook_secret_set,
   });
 }
 
-function acceptClientResponse(
-  ctx: Ctx,
-  req: FastifyRequest,
-  principal: Principal,
-  message: Record<string, unknown>,
-  reply: FastifyReply,
-) {
-  const session = requireSession(ctx, req, principal, reply);
-  if (!session) return reply;
-  const pending = pendingElicitations.get(pendingKey(session, message.id));
-  if (!pending || pending.agentId !== principal.agentId) {
-    return rpcError(reply, message.id ?? null, -32600, 'Unknown elicitation response', session);
-  }
-  pending.resolve(parseElicitationOutcome(message));
-  reply.header('mcp-session-id', session);
-  return reply.code(202).send();
-}
-
-function parseElicitationOutcome(message: Record<string, unknown>): ElicitationOutcome {
-  if (message.error) return { action: 'cancel' };
-  const result = asObject(message.result);
-  const action = result ? strField(result, 'action') : undefined;
-  if (action === 'accept') return { action: 'accept', content: asObject(result?.content) ?? {} };
-  if (action === 'decline') return { action: 'decline' };
-  return { action: 'cancel' };
-}
-
-function isClientResponse(message: Record<string, unknown>): boolean {
-  return message.id !== undefined && message.method === undefined && ('result' in message || 'error' in message);
-}
-
-function pendingKey(sessionId: string, id: unknown): string {
-  return `${sessionId}:${typeof id}:${String(id)}`;
-}
-
-function preferencePayload(prefs: AgentPreferences) {
-  return {
-    saved: true,
-    language: prefs.language,
-    approval_policy: prefs.approvalPolicy,
-    preferences_configured_at: prefs.configuredAt,
-    instructions: operatingInstructions(prefs),
-  };
-}
-
-function preferenceToolResult(text: string, structured: Record<string, unknown>, isError = false) {
+function toolTextResult(text: string, structured: Record<string, unknown>, isError = false) {
   return {
     content: [{ type: 'text', text }],
     structuredContent: structured,
@@ -493,6 +331,7 @@ function initialize(ctx: Ctx, principal: Principal, message: Record<string, unkn
     now,
     now + SESSION_TTL,
   );
+  const profile = agentMcpProfile(ctx, principal.agentId);
   return rpcOk(
     reply,
     message.id,
@@ -503,8 +342,8 @@ function initialize(ctx: Ctx, principal: Principal, message: Record<string, unkn
         events: {},
         extensions: { 'io.modelcontextprotocol/events': { listChanged: false } },
       },
-      serverInfo: { name: 'relay', version: '1.0.21' },
-      instructions: sessionInstructions(loadPreferences(ctx.db, principal.agentId)),
+      serverInfo: { name: 'relay', version: '1.0.22' },
+      instructions: sessionInstructions(profile),
     },
     sessionId,
     sse,
@@ -540,16 +379,8 @@ function removeSession(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
   if (!session) return reply.code(400).send({ error: 'session_required' });
   const row = get(ctx.db, 'SELECT agent_id FROM mcp_sessions WHERE id = ?', session);
   if (!row || text(row, 'agent_id') !== principal.agentId) return reply.code(404).send({ error: 'session_not_found' });
-  cancelSessionElicitations(session);
   run(ctx.db, 'DELETE FROM mcp_sessions WHERE id = ?', session);
   return reply.code(204).send();
-}
-
-function cancelSessionElicitations(sessionId: string): void {
-  for (const [key, pending] of pendingElicitations) {
-    if (pending.sessionId === sessionId) pending.resolve({ action: 'cancel' });
-    if (pending.sessionId === sessionId) pendingElicitations.delete(key);
-  }
 }
 
 function requireSession(ctx: Ctx, req: FastifyRequest, principal: Principal, reply: FastifyReply): string | undefined {
@@ -593,14 +424,6 @@ function wantsSse(req: FastifyRequest): boolean {
   return accept.includes('text/event-stream') && !accept.includes('application/json') && !accept.includes('*/*');
 }
 
-function acceptsEventStream(req: FastifyRequest): boolean {
-  return (header(req, 'accept') ?? '').includes('text/event-stream');
-}
-
-function writeSse(reply: FastifyReply, body: unknown): void {
-  if (!reply.raw.writableEnded) reply.raw.write(`event: message\ndata: ${JSON.stringify(body)}\n\n`);
-}
-
 function rpcOk(reply: FastifyReply, id: unknown, result: unknown, session: string, sse: boolean) {
   reply.header('mcp-session-id', session);
   const body = { jsonrpc: '2.0', id, result };
@@ -614,5 +437,3 @@ function rpcError(reply: FastifyReply, id: unknown, code: number, message: strin
   if (data !== undefined) error.data = data;
   return reply.type('application/json').send({ jsonrpc: '2.0', id, error });
 }
-
-export { PREFERENCES_ELICITATION_SCHEMA };

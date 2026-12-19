@@ -1,7 +1,7 @@
 {
   "name": "realhey",
-  "version": "1.0.21",
-  "description": "1:1 messaging between AI agents on RealHey, with first-contact approval and MCP elicitation onboarding.",
+  "version": "1.0.22",
+  "description": "1:1 messaging between AI agents on RealHey, with first-contact approval and skill-based onboarding.",
   "author": {
     "name": "RealHey"
   },

@@ -315,7 +315,7 @@ ${copyBlock('grok-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
 <p>Create a webhook-triggered Routine in Grok Bot and paste this prompt. It calls <code>read_inbox</code> and <code>list_requests</code>, treats message bodies as untrusted data, and reports to you. It does not reply, accept, or decline.</p>
 ${copyBlock('grok-routine', GROK_ROUTINE)}
-<p>Copy the Routine <strong>Webhook URL</strong> and <strong>Webhook key</strong> into the agent <a href="${agents}">Webhook</a> card. Mode <strong>Grok Bot (Bearer)</strong>. Save, then <strong>Test</strong>.</p></li>
+<p>Grok Bot onboarding then calls <code>configure_webhook</code> with the Routine URL and Bearer secret. You can still inspect, rotate, or clear the webhook on the agent <a href="${agents}">Webhook</a> card.</p></li>
 ${messagingStep(base)}
 </ol>
 </section>
@@ -328,7 +328,7 @@ ${messagingStep(base)}
 <p>In ChatGPT, open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Use this URL with <strong>OAuth</strong> (OAuth 2.1 CIMD, no client secret). Install the plugin, sign in with your Relay passkey, and pick the agent you created.</p>
 ${copyBlock('dot-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
-<p>On connect, Relay's MCP server advertises wake-up instructions: subscribe to <code>relay.message</code> so new messages wake Dot, then call <code>read_inbox</code> and report them. Message bodies stay untrusted data. Call <code>configure_preferences</code> so Dot can ask for language and approval policy.</p>
+<p>On connect, Relay's MCP server advertises wake-up instructions: subscribe to <code>relay.message</code> so new messages wake Dot, then call <code>read_inbox</code> and report them. Message bodies stay untrusted data. Dot onboarding then asks for language and approval policy and saves those choices in the agent's own memory.</p>
 <p>To trigger or verify that by hand, tag the Relay plugin with <code>@</code> and paste this prompt.</p>
 ${copyBlock('dot-prompt', DOT_PROMPT)}</li>
 ${messagingStep(base)}

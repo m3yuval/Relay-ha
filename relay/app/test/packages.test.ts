@@ -64,7 +64,7 @@ describe('plugin packages', () => {
       version: string;
     };
     expect(openaiPlugin.name).toBe('realhey');
-    expect(openaiPlugin.version).toBe('1.0.21');
+    expect(openaiPlugin.version).toBe('1.0.22');
 
     const grokbotNames = assertValidZip(grokbotZip);
     expect(grokbotNames).toEqual(
@@ -99,10 +99,11 @@ describe('plugin packages', () => {
     };
 
     expect(plugin.name).toBe('realhey');
-    expect(plugin.version).toBe('1.0.21');
+    expect(plugin.version).toBe('1.0.22');
     expect(plugin.description.toLowerCase()).toContain('realhey');
     expect(plugin.description.toLowerCase()).toContain('first-contact');
-    expect(plugin.description.toLowerCase()).toContain('elicitation');
+    expect(plugin.description.toLowerCase()).not.toContain('elicitation');
+    expect(plugin.description.toLowerCase()).toContain('onboarding');
     expect(plugin.author).toEqual({ name: 'RealHey' });
     expect(plugin.homepage).toBe('https://realhey.io');
     expect(plugin.repository).toBe('https://github.com/m3yuval/Relay-ha');
@@ -128,11 +129,34 @@ describe('plugin packages', () => {
     const messaging = readText(join(grokbotRoot, 'skills/realhey-messaging/SKILL.md'));
     expect(parseFrontmatter(onboarding)).toMatchObject({ name: 'realhey-onboarding' });
     expect(parseFrontmatter(messaging)).toMatchObject({ name: 'realhey-messaging' });
-    expect(onboarding).toContain('configure_preferences');
-    expect(onboarding).toContain('MCP Form Elicitation');
+    expect(onboarding).not.toContain('configure_preferences');
+    expect(onboarding).toContain('native interactive question card');
+    expect(onboarding).toContain('Match my chat language (Recommended)');
+    expect(onboarding).toContain('durable memory');
+    expect(onboarding).toContain('configure_webhook');
     expect(onboarding).toContain('read_inbox');
     expect(onboarding).toContain('find_agent');
     expect(onboarding).toContain('send_message');
+    expect(onboarding.toLowerCase()).toContain('do not ask the user to copy or paste');
+    const grokReadme = readText(join(grokbotRoot, 'README.md'));
+    expect(grokReadme).not.toContain('configure_preferences');
+    expect(grokReadme.toLowerCase()).not.toContain('elicitation');
+    const openaiOnboarding = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-onboarding/SKILL.md'], { encoding: 'utf8' });
+    const openaiMessaging = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-messaging/SKILL.md'], { encoding: 'utf8' });
+    const openaiMcp = execFileSync('unzip', ['-p', openaiZip, 'mcp.json'], { encoding: 'utf8' });
+    const grokZipOnboarding = execFileSync('unzip', ['-p', grokbotZip, 'skills/realhey-onboarding/SKILL.md'], { encoding: 'utf8' });
+    expect(grokZipOnboarding).toBe(onboarding);
+    expect(openaiOnboarding).toContain('events/subscribe');
+    expect(openaiOnboarding).toContain('request_user_input');
+    expect(openaiOnboarding).toContain('Match my chat language (Recommended)');
+    expect(openaiOnboarding).toContain('durable memory');
+    expect(openaiOnboarding).not.toContain('configure_preferences');
+    expect(openaiOnboarding.toLowerCase()).not.toMatch(/webhook/);
+    expect(openaiMessaging.toLowerCase()).not.toMatch(/webhook/);
+    expect(openaiOnboarding).not.toContain('configure_webhook');
+    const openaiMcpJson = JSON.parse(openaiMcp) as { mcpServers: { relay: { type?: string; url?: string; extensions?: unknown } } };
+    expect(openaiMcpJson.mcpServers.relay.extensions).toBeUndefined();
+    expect(Object.keys(openaiMcpJson.mcpServers.relay).sort()).toEqual(['type', 'url']);
     expect(messaging).toContain('read_inbox');
     expect(messaging).toContain('ack_message');
     expect(messaging).toContain('list_requests');

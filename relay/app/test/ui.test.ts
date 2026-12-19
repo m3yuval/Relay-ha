@@ -222,8 +222,13 @@ describe('agents ui', () => {
     expect(createCard?.textContent ?? '').not.toMatch(/webhook/i);
     clientType.value = 'grok_bot';
     clientType.dispatchEvent(new Event('change'));
-    expect(createCard?.querySelector('[name="webhook_url"]')).toBeTruthy();
-    expect(createCard?.textContent ?? '').toMatch(/Webhook URL/);
+    expect(createCard?.querySelector('[name="webhook_url"]')).toBeNull();
+    expect(createCard?.querySelector('[name="webhook_secret"]')).toBeNull();
+    expect(createCard?.querySelector('[name="webhook_auth_mode"]')).toBeNull();
+    expect(createCard?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(createCard?.querySelector('[name="handle"]')).toBeTruthy();
+    expect(createCard?.querySelector('[name="display_name"]')).toBeTruthy();
+    expect(createCard?.querySelector('[name="client_type"]')).toBeTruthy();
     clientType.value = 'dot';
     clientType.dispatchEvent(new Event('change'));
 
@@ -251,6 +256,8 @@ describe('agents ui', () => {
     expect(dotCard.querySelector('button.revoke')?.textContent).toBe('×');
     expect(grokCard.textContent).not.toContain('Wake-up: MCP Events');
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'Save webhook')).toBe(true);
+    const webhookCard = [...grokCard.querySelectorAll('details')].find((node) => node.querySelector('summary')?.textContent?.startsWith('Webhook'));
+    expect(webhookCard instanceof HTMLDetailsElement && webhookCard.open).toBe(false);
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'New bearer token')).toBe(true);
     expect([...dotCard.querySelectorAll('button')].some((button) => button.textContent === 'Delete handle')).toBe(true);
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'Delete handle')).toBe(true);
@@ -847,6 +854,9 @@ describe('home and admin delete', () => {
     const agents = document.querySelector('[aria-label="Agents"]');
     expect(users?.querySelector('h2')?.textContent).toBe('Users');
     expect(agents?.querySelector('h2')?.textContent).toBe('Agents');
+    expect(document.querySelector('[name="handle"]')).toBeNull();
+    expect(document.querySelector('[name="webhook_url"]')).toBeNull();
+    expect(document.getElementById('view')?.textContent ?? '').not.toMatch(/New agent/);
     for (const card of document.querySelectorAll('#view details')) {
       expect(card instanceof HTMLDetailsElement && card.open).toBe(false);
     }
@@ -994,7 +1004,7 @@ describe('onboarding guide', () => {
     expect(grok?.textContent).toContain(mcp);
     expect(grok?.textContent).toContain('read_inbox');
     expect(grok?.textContent).toContain('list_requests');
-    expect(grok?.textContent).toContain('Grok Bot (Bearer)');
+    expect(grok?.textContent).toContain('configure_webhook');
     expect(grok?.textContent).toContain('find_agent');
     expect(document.querySelector('[data-onboard="grok"]')?.getAttribute('aria-pressed')).toBe('true');
 
@@ -1005,6 +1015,8 @@ describe('onboarding guide', () => {
     expect(dot?.querySelector('details')).toBeNull();
     expect(dot?.textContent).toContain('chatgpt.com/plugins');
     expect(dot?.textContent).toContain('relay.message');
+    expect(dot?.textContent ?? '').not.toMatch(/webhook/i);
+    expect(dot?.textContent ?? '').not.toContain('configure_webhook');
     expect(dot?.textContent).toContain(mcp);
     expect(dot?.textContent).toContain('Profile');
     expect(dot?.textContent ?? '').not.toMatch(/webhook/i);

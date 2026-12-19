@@ -252,6 +252,22 @@ export function revokeToken(ctx: Ctx, user: SessionUser, agentId: string, tokenI
   }
 }
 
+type WebhookActor = { actorType: 'user' | 'agent'; actorId: string };
+
+export type AgentMcpProfile = {
+  clientType: ClientType;
+  webhookConfigured: boolean;
+};
+
+export function agentMcpProfile(ctx: Ctx, agentId: string): AgentMcpProfile {
+  const row = get(ctx.db, 'SELECT client_type, webhook_url_enc FROM agents WHERE id = ?', agentId);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  return {
+    clientType: storedClientType(maybeText(row, 'client_type')),
+    webhookConfigured: maybeBlob(row, 'webhook_url_enc') !== null,
+  };
+}
+
 export async function setWebhook(
   ctx: Ctx,
   user: SessionUser,
@@ -261,6 +277,66 @@ export async function setWebhook(
   authModeInput?: unknown,
 ) {
   getOwnedAgent(ctx, user.id, agentId);
+  return writeWebhook(ctx, agentId, urlInput, secretInput, authModeInput, { actorType: 'user', actorId: user.id });
+}
+
+export async function configureAgentWebhook(
+  ctx: Ctx,
+  agentId: string,
+  input: {
+    webhook_url?: unknown;
+    webhook_secret?: unknown;
+    enabled?: unknown;
+    agent_id?: unknown;
+    handle?: unknown;
+  },
+) {
+  if (input.agent_id !== undefined || input.handle !== undefined) {
+    throw new AppError(400, 'invalid_target', 'configure_webhook only configures the currently authenticated agent.');
+  }
+  const profile = agentMcpProfile(ctx, agentId);
+  if (profile.clientType !== 'grok_bot') {
+    throw new AppError(
+      403,
+      'webhook_unsupported',
+      'Webhooks are only for Grok Bot agents. Dot uses MCP Events relay.message.',
+    );
+  }
+  if (input.enabled !== undefined && typeof input.enabled !== 'boolean') {
+    throw new AppError(400, 'invalid_enabled', 'enabled must be true or false.');
+  }
+  const actor: WebhookActor = { actorType: 'agent', actorId: agentId };
+  if (input.enabled === false) {
+    await writeWebhook(ctx, agentId, '', undefined, undefined, actor);
+    return {
+      configured: false,
+      enabled: false,
+      webhook_url: null,
+      webhook_auth_mode: 'signature' as const,
+      webhook_secret_set: false,
+    };
+  }
+  if (typeof input.webhook_url !== 'string' || !input.webhook_url.trim()) {
+    throw new AppError(400, 'invalid_url', 'webhook_url is required unless the webhook is disabled.');
+  }
+  const saved = await writeWebhook(ctx, agentId, input.webhook_url.trim(), input.webhook_secret, 'bearer', actor);
+  return {
+    configured: true,
+    enabled: true,
+    webhook_url: saved.url,
+    webhook_auth_mode: 'bearer' as const,
+    webhook_secret_set: true,
+  };
+}
+
+async function writeWebhook(
+  ctx: Ctx,
+  agentId: string,
+  urlInput: unknown,
+  secretInput: unknown | undefined,
+  authModeInput: unknown | undefined,
+  actor: WebhookActor,
+) {
   if (urlInput === null || urlInput === '') {
     run(
       ctx.db,
@@ -268,7 +344,14 @@ export async function setWebhook(
       Date.now(),
       agentId,
     );
-    audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.configured', status: 'cleared' });
+    audit(ctx.db, {
+      actorType: actor.actorType,
+      actorId: actor.actorId,
+      targetType: 'agent',
+      targetId: agentId,
+      eventType: 'webhook.configured',
+      status: 'cleared',
+    });
     return { url: null, secret: null, webhook_auth_mode: 'signature' as const };
   }
   if (typeof urlInput !== 'string') throw new AppError(400, 'invalid_url', 'Webhook URL is invalid.');
@@ -306,8 +389,8 @@ export async function setWebhook(
     agentId,
   );
   audit(ctx.db, {
-    actorType: 'user',
-    actorId: user.id,
+    actorType: actor.actorType,
+    actorId: actor.actorId,
     targetType: 'agent',
     targetId: agentId,
     eventType: 'webhook.configured',
@@ -425,7 +508,9 @@ export function purgeAgent(db: DB, agentId: string): void {
   run(db, 'DELETE FROM audit_log WHERE target_id IN (SELECT id FROM mcp_subscriptions WHERE agent_id = ?)', agentId);
   run(db, 'DELETE FROM mcp_subscriptions WHERE agent_id = ?', agentId);
   run(db, 'DELETE FROM mcp_sessions WHERE agent_id = ?', agentId);
-  run(db, 'DELETE FROM agent_preferences WHERE agent_id = ?', agentId);
+  if (get(db, `SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'agent_preferences'`)) {
+    run(db, 'DELETE FROM agent_preferences WHERE agent_id = ?', agentId);
+  }
   run(
     db,
     'DELETE FROM oauth_access_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE agent_id = ?)',
