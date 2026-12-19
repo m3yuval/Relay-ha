@@ -86,6 +86,8 @@ describe('password sign-in', () => {
       expect(loginPage.body).toContain('Username and password');
       expect(loginPage.body).toContain('Username and passkey');
       expect(loginPage.body).toContain('>Username or email<input');
+      expect(loginPage.body).toContain('id="login-form"');
+      expect(loginPage.body).not.toContain('<details');
       expect(loginPage.body).not.toContain('>Handle<');
       const registerPage = await api(test.app, { url: '/register' });
       expect(registerPage.body).toContain('Username and password');

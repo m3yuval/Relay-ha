@@ -183,7 +183,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
 export function approveAuthorization(ctx: Ctx, user: SessionUser, body: Record<string, unknown>) {
   const requestId = typeof body.request_id === 'string' ? body.request_id : '';
   const agentId = typeof body.agent_id === 'string' ? body.agent_id : '';
-  const replace = body.replace === true || body.replace === 'true';
+  const replace = confirmedReplace(body);
   const row = get(ctx.db, 'SELECT * FROM oauth_auth_requests WHERE id = ?', requestId);
   if (!row || int(row, 'expires_at') < Date.now() || row.consumed_at) {
     throw new AppError(400, 'invalid_request', 'That authorization request expired.');
@@ -415,6 +415,27 @@ function insertTokens(ctx: Ctx, grantId: string) {
     scope: grant ? text(grant, 'scope') : SCOPE,
     resource: grant ? text(grant, 'resource') : '',
   };
+}
+
+export function pendingConsentView(ctx: Ctx, user: SessionUser, requestId: string) {
+  const row = get(ctx.db, 'SELECT * FROM oauth_auth_requests WHERE id = ?', requestId);
+  if (!row || int(row, 'expires_at') < Date.now() || row.consumed_at) return undefined;
+  const redirectUri = text(row, 'redirect_uri');
+  return {
+    requestId,
+    clientName: text(row, 'client_name'),
+    redirectHost: new URL(redirectUri).host,
+    localhost: isLocalRedirect(redirectUri),
+    agents: listConsentAgents(ctx, user.id),
+  };
+}
+
+function confirmedReplace(body: Record<string, unknown>): boolean {
+  return [body.replace, body.replace_existing, body.confirm_replace].some(isTruthyFlag);
+}
+
+function isTruthyFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === 'true' || value === '1';
 }
 
 function listConsentAgents(ctx: Ctx, userId: string): ConsentAgent[] {

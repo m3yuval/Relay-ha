@@ -487,6 +487,132 @@ describe('oauth 2.1', () => {
     }
   });
 
+  it('re-renders consent when a form post tries to rebind a connected agent', async () => {
+    const test = await createTestApp();
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const taken = await createAgentToken(test.app, alice.cookie!, 'beta', 'Beta');
+      await createAgentToken(test.app, alice.cookie!, 'alpha', 'Alpha');
+      const registered = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/register',
+        body: {
+          client_name: 'Example Client',
+          redirect_uris: ['http://127.0.0.1:9/callback'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+      const clientId = json<{ client_id: string }>(registered).client_id;
+      const first = await connectAgent(test.app, alice.cookie!, clientId, taken.agent.id);
+      expect(first.statusCode).toBe(200);
+      const { challenge } = pkce();
+      const authorizeUrl = `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}&state=xyz`;
+      const page = await api(test.app, { url: authorizeUrl, cookie: alice.cookie });
+      expect(page.statusCode).toBe(200);
+      const requestId = page.body.match(/name="request_id" value="([^"]+)"/)?.[1] ?? '';
+      expect(requestId).toMatch(/^oar/);
+      const denied = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/authorize',
+        headers: {
+          host: 'localhost',
+          origin: 'http://localhost',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        cookies: { relay_session: alice.cookie! },
+        payload: new URLSearchParams({ request_id: requestId, agent_id: taken.agent.id }).toString(),
+      });
+      expect(denied.statusCode).toBe(409);
+      expect(String(denied.headers['content-type'])).toContain('text/html');
+      expect(denied.body).toContain('already has an active OAuth connection');
+      expect(denied.body).toContain('@beta');
+      expect(denied.body).toContain('Connected');
+      expect(denied.body).toContain('>Replace</button>');
+      const still = await mcp(test.app, first.tokens.access_token, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      });
+      expect(still.statusCode).toBe(200);
+
+      const replaced = await test.app.inject({
+        method: 'POST',
+        url: '/oauth/authorize',
+        headers: {
+          host: 'localhost',
+          origin: 'http://localhost',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        cookies: { relay_session: alice.cookie! },
+        payload: new URLSearchParams({ request_id: requestId, agent_id: taken.agent.id, replace: '1' }).toString(),
+      });
+      expect(replaced.statusCode).toBe(302);
+      expect(String(replaced.headers.location)).toContain('code=');
+      const oldAccess = await mcp(test.app, first.tokens.access_token, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      });
+      expect(oldAccess.statusCode).toBe(401);
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('accepts confirm_replace when rebinding a connected agent', async () => {
+    const test = await createTestApp();
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const taken = await createAgentToken(test.app, alice.cookie!, 'beta', 'Beta');
+      const registered = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/register',
+        body: {
+          client_name: 'Example Client',
+          redirect_uris: ['http://127.0.0.1:9/callback'],
+          token_endpoint_auth_method: 'none',
+        },
+      });
+      const clientId = json<{ client_id: string }>(registered).client_id;
+      const first = await connectAgent(test.app, alice.cookie!, clientId, taken.agent.id);
+      expect(first.statusCode).toBe(200);
+      const { challenge } = pkce();
+      const authorize = await api(test.app, {
+        url: `/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent('http://127.0.0.1:9/callback')}&code_challenge=${challenge}&code_challenge_method=S256&resource=${encodeURIComponent('http://localhost/mcp')}`,
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+      });
+      const consent = json<{ request_id: string }>(authorize);
+      const blocked = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: taken.agent.id, replace: false },
+      });
+      expect(blocked.statusCode).toBe(409);
+      const replaced = await api(test.app, {
+        method: 'POST',
+        url: '/oauth/authorize',
+        cookie: alice.cookie,
+        headers: { accept: 'application/json' },
+        body: { request_id: consent.request_id, agent_id: taken.agent.id, confirm_replace: '1' },
+      });
+      expect(replaced.statusCode).toBe(200);
+      const oldAccess = await mcp(test.app, first.tokens.access_token, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+      });
+      expect(oldAccess.statusCode).toBe(401);
+    } finally {
+      await test.close();
+    }
+  });
+
   it('rejects a consent post from a foreign origin', async () => {
     const test = await createTestApp();
     try {

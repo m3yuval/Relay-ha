@@ -71,24 +71,27 @@ describe('agent kind and profile', () => {
       expect(page.statusCode).toBe(200);
       expect(page.body).toContain('data-view="profile"');
       expect(page.body).not.toContain('Add backup passkey');
-      for (const [path, summary] of [
-        ['/login', 'Sign in'],
-        ['/register', 'Create account'],
-      ] as const) {
-        const screen = await api(test.app, { url: path });
-        expect(screen.statusCode).toBe(200);
-        expect(screen.body).toContain(`<summary>${summary}</summary>`);
-        expect(screen.body).toContain('<details class="card">');
-        expect(screen.body).not.toMatch(/<details[^>]*\bopen\b/);
-        expect(screen.body).not.toContain('>Handle<');
-        expect(screen.body).not.toContain('Handle or email');
-        if (path === '/register') {
-          expect(screen.body).toContain('>Username<input');
-          expect(screen.body).toContain('name="handle"');
-          expect(screen.body).toContain('placeholder="alice"');
-        }
-        if (path === '/login') expect(screen.body).toContain('>Username or email<input');
-      }
+      const login = await api(test.app, { url: '/login' });
+      expect(login.statusCode).toBe(200);
+      expect(login.body).toContain('id="login-form"');
+      expect(login.body).toContain('>Username or email<input');
+      expect(login.body).toContain('name="password"');
+      expect(login.body).toContain('Sign in with password');
+      expect(login.body).toContain('Sign in with passkey');
+      expect(login.body).not.toContain('<details');
+      expect(login.body).not.toContain('<summary>');
+      expect(login.body).not.toContain('>Handle<');
+      expect(login.body).not.toContain('Handle or email');
+      const register = await api(test.app, { url: '/register' });
+      expect(register.statusCode).toBe(200);
+      expect(register.body).toContain('<summary>Create account</summary>');
+      expect(register.body).toContain('<details class="card">');
+      expect(register.body).not.toMatch(/<details[^>]*\bopen\b/);
+      expect(register.body).not.toContain('>Handle<');
+      expect(register.body).not.toContain('Handle or email');
+      expect(register.body).toContain('>Username<input');
+      expect(register.body).toContain('name="handle"');
+      expect(register.body).toContain('placeholder="alice"');
     } finally {
       await test.close();
     }
