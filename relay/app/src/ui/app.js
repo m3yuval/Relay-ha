@@ -366,6 +366,11 @@ async function agentCard(agent, options = {}) {
   else if (clientType === 'dot') body.push(wakeUpSection(detail));
   body.push(card(authTitle(detail, authMethod), authSection(agent, detail, authMethod)));
   body.push(card(blockTitle(detail), blockSection(agent, detail)));
+  body.push(deleteHandleControl(detail.handle, async () => {
+    await api(`/api/agents/${encodeURIComponent(agent.id)}`, { method: 'DELETE' });
+    const root = document.getElementById('view');
+    if (root) await renderAgents(root);
+  }));
   return card(detail.handle, body, {
     open: options.open === true,
     className: 'agent-card',
@@ -869,6 +874,11 @@ function agentAdminCard(agent, options = {}) {
   const button = action(agent.status === 'blocked' ? 'Unblock' : 'Block', () =>
     api(`/api/admin/agents/${agent.id}/${agent.status === 'blocked' ? 'unblock' : 'block'}`, { method: 'POST', body: {} }),
   );
+  const remove = deleteHandleControl(agent.handle, async () => {
+    await api(`/api/admin/agents/${encodeURIComponent(agent.id)}`, { method: 'DELETE' });
+    const root = document.getElementById('view');
+    if (root) await renderAdmin(root);
+  });
   const editor = clientTypeControl(type, async (value) => {
     await api(`/api/admin/agents/${encodeURIComponent(agent.id)}/client-type`, { method: 'POST', body: { client_type: value } });
     const root = document.getElementById('view');
@@ -891,6 +901,7 @@ function agentAdminCard(agent, options = {}) {
     el('div', { class: 'admin-meta' }, meta),
     editor,
     el('div', { class: 'row' }, [button]),
+    remove,
   ], {
     open: options.open === true,
     className: 'agent-card',
@@ -990,6 +1001,22 @@ function action(label, run) {
     document.querySelector('[data-view="admin"]').click();
   });
   return button;
+}
+
+function deleteHandleControl(handle, run) {
+  const note = el('p', { class: 'status' });
+  const button = el('button', { type: 'button', class: 'danger', text: 'Delete handle' });
+  button.addEventListener('click', async () => {
+    const message = `Permanently delete ${handle}? This removes all data and tokens for this handle so it can be created again from scratch. This cannot be undone.`;
+    if (!window.confirm(message)) return;
+    note.textContent = '';
+    try {
+      await run();
+    } catch (error) {
+      note.textContent = error.message;
+    }
+  });
+  return el('div', { class: 'delete-handle' }, [button, note]);
 }
 
 function confirmAction(label, message, run) {

@@ -2,7 +2,7 @@ import { audit } from './audit.js';
 import type { SessionUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { decryptString, encryptString } from './crypto.js';
-import { all, get, int, maybeBlob, maybeInt, maybeText, run, text, type Row } from './db.js';
+import { all, get, int, maybeBlob, maybeInt, maybeText, run, text, transaction, type DB, type Row } from './db.js';
 import { AppError } from './errors.js';
 import { atHandle, iso, newId, newToken, sha256Hex, tokenHint } from './ids.js';
 import { consume } from './rate.js';
@@ -388,6 +388,87 @@ function writeClientType(ctx: Ctx, actorId: string, agentId: string, clientType:
     updated_at: iso(now),
     wake_up: wakeUpFor(ctx, agentId),
   };
+}
+
+export function deleteOwnedAgent(ctx: Ctx, user: SessionUser, agentId: string): void {
+  getOwnedAgent(ctx, user.id, agentId);
+  transaction(ctx.db, () => {
+    purgeAgent(ctx.db, agentId);
+  });
+}
+
+export function deleteAdminAgent(ctx: Ctx, agentId: string): void {
+  if (!get(ctx.db, 'SELECT id FROM agents WHERE id = ?', agentId)) throw new AppError(404, 'not_found', 'Agent not found.');
+  transaction(ctx.db, () => {
+    purgeAgent(ctx.db, agentId);
+  });
+}
+
+export function purgeAgent(db: DB, agentId: string): void {
+  const row = get(db, 'SELECT id, handle FROM agents WHERE id = ?', agentId);
+  if (!row) return;
+  const handle = text(row, 'handle');
+  const quotedHandle = `"${atHandle(handle)}"`;
+  const conversations = all(
+    db,
+    'SELECT id FROM conversations WHERE agent_low_id = ? OR agent_high_id = ?',
+    agentId,
+    agentId,
+  ).map((conversation) => text(conversation, 'id'));
+
+  run(db, 'DELETE FROM webhook_deliveries WHERE agent_id = ? OR instr(payload_json, ?) > 0', agentId, quotedHandle);
+  for (const conversationId of conversations) {
+    run(db, 'DELETE FROM webhook_deliveries WHERE instr(payload_json, ?) > 0', conversationId);
+    run(db, 'DELETE FROM audit_log WHERE conversation_id = ?', conversationId);
+  }
+  run(db, 'DELETE FROM webhook_verifications WHERE agent_id = ?', agentId);
+  run(db, 'DELETE FROM audit_log WHERE target_id IN (SELECT id FROM mcp_subscriptions WHERE agent_id = ?)', agentId);
+  run(db, 'DELETE FROM mcp_subscriptions WHERE agent_id = ?', agentId);
+  run(db, 'DELETE FROM mcp_sessions WHERE agent_id = ?', agentId);
+  run(
+    db,
+    'DELETE FROM oauth_access_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE agent_id = ?)',
+    agentId,
+  );
+  run(
+    db,
+    'DELETE FROM oauth_refresh_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE agent_id = ?)',
+    agentId,
+  );
+  run(db, 'DELETE FROM audit_log WHERE target_id IN (SELECT id FROM oauth_grants WHERE agent_id = ?)', agentId);
+  run(db, 'DELETE FROM oauth_grants WHERE agent_id = ?', agentId);
+  run(db, 'DELETE FROM oauth_codes WHERE agent_id = ?', agentId);
+  run(
+    db,
+    `DELETE FROM messages WHERE sender_agent_id = ? OR recipient_agent_id = ?
+       OR conversation_id IN (SELECT id FROM conversations WHERE agent_low_id = ? OR agent_high_id = ?)`,
+    agentId,
+    agentId,
+    agentId,
+    agentId,
+  );
+  run(
+    db,
+    `DELETE FROM contacts WHERE requester_agent_id = ? OR recipient_agent_id = ?
+       OR conversation_id IN (SELECT id FROM conversations WHERE agent_low_id = ? OR agent_high_id = ?)`,
+    agentId,
+    agentId,
+    agentId,
+    agentId,
+  );
+  run(db, 'DELETE FROM blocks WHERE blocker_agent_id = ? OR blocked_agent_id = ?', agentId, agentId);
+  run(db, 'DELETE FROM conversations WHERE agent_low_id = ? OR agent_high_id = ?', agentId, agentId);
+  run(db, 'DELETE FROM audit_log WHERE target_id IN (SELECT id FROM agent_tokens WHERE agent_id = ?)', agentId);
+  run(db, 'DELETE FROM agent_tokens WHERE agent_id = ?', agentId);
+  run(
+    db,
+    'DELETE FROM audit_log WHERE actor_id = ? OR target_id = ? OR instr(meta_json, ?) > 0',
+    agentId,
+    agentId,
+    agentId,
+  );
+  run(db, 'DELETE FROM rate_limits WHERE instr(bucket, ?) > 0', agentId);
+  run(db, 'DELETE FROM agents WHERE id = ?', agentId);
 }
 
 export function setAdminAgentStatus(ctx: Ctx, admin: SessionUser, agentId: string, blocked: boolean): void {
