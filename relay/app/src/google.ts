@@ -4,7 +4,7 @@ import { audit } from './audit.js';
 import { createSession, type SessionUser } from './auth.js';
 import { googleSsoEnabled } from './config.js';
 import type { Ctx } from './context.js';
-import { get, maybeText, run, text, transaction } from './db.js';
+import { all, get, maybeText, run, text, transaction } from './db.js';
 import { AppError } from './errors.js';
 import { newId, safeEqual } from './ids.js';
 import { issuer, safeRelativePath, setSessionCookie, uiBase } from './origin.js';
@@ -99,23 +99,15 @@ export async function finishGoogleLogin(ctx: Ctx, req: FastifyRequest, reply: Fa
   }
   const existing = findByGoogleSub(ctx, profile.sub);
   if (existing) {
-    if (existing.status === 'pending_approval') return login(pendingQuery(stored.nextPath));
-    if (existing.status !== 'active') return login('?error=google_disabled');
-    const token = createSession(ctx, existing.id);
-    setSessionCookie(reply, req, ctx.config, token);
-    audit(ctx.db, {
-      actorType: 'user',
-      actorId: existing.id,
-      targetType: 'user',
-      targetId: existing.id,
-      eventType: 'session.created',
-      status: 'ok',
-      meta: { method: 'google' },
-    });
-    return reply.redirect(`${uiBase(req, ctx.config)}${stored.nextPath}`);
+    return completeGoogleSignIn(ctx, req, reply, existing, stored.nextPath);
   }
-  if (get(ctx.db, 'SELECT id FROM users WHERE email = ?', profile.email)) {
-    return login('?error=google_email');
+  const matches = findUsersForGoogleEmail(ctx, profile.email);
+  if (matches.length > 1) return login('?error=google_email');
+  if (matches.length === 1) {
+    const linked = linkGoogleIdentity(ctx, matches[0]!.id, profile);
+    if (linked === 'conflict') return login('?error=google_linked');
+    if (!linked) return login('?error=google_failed');
+    return completeGoogleSignIn(ctx, req, reply, linked, stored.nextPath);
   }
   let created: SessionUser;
   try {
@@ -124,20 +116,31 @@ export async function finishGoogleLogin(ctx: Ctx, req: FastifyRequest, reply: Fa
     ctx.log.warn({ reason: error instanceof Error ? error.name : 'google_create' }, 'google account create failed');
     return login('?error=google_failed');
   }
-  if (created.status === 'pending_approval') return login(pendingQuery(stored.nextPath));
-  if (created.status !== 'active') return login('?error=google_disabled');
-  const token = createSession(ctx, created.id);
+  return completeGoogleSignIn(ctx, req, reply, created, stored.nextPath);
+}
+
+function completeGoogleSignIn(
+  ctx: Ctx,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  user: SessionUser,
+  nextPath: string,
+): FastifyReply {
+  const login = (params: string) => reply.redirect(`${uiBase(req, ctx.config)}/login${params}`);
+  if (user.status === 'pending_approval') return login(pendingQuery(nextPath));
+  if (user.status !== 'active') return login('?error=google_disabled');
+  const token = createSession(ctx, user.id);
   setSessionCookie(reply, req, ctx.config, token);
   audit(ctx.db, {
     actorType: 'user',
-    actorId: created.id,
+    actorId: user.id,
     targetType: 'user',
-    targetId: created.id,
+    targetId: user.id,
     eventType: 'session.created',
     status: 'ok',
     meta: { method: 'google' },
   });
-  return reply.redirect(`${uiBase(req, ctx.config)}${stored.nextPath}`);
+  return reply.redirect(`${uiBase(req, ctx.config)}${nextPath}`);
 }
 
 export function usernameFromEmail(email: string): string {
@@ -296,6 +299,79 @@ function suffixedHandle(base: string, n: number): string {
 function findByGoogleSub(ctx: Ctx, sub: string): SessionUser | undefined {
   const row = get(ctx.db, 'SELECT * FROM users WHERE google_sub = ?', sub);
   if (!row) return undefined;
+  return mapGoogleUser(row);
+}
+
+function findUsersForGoogleEmail(ctx: Ctx, email: string): SessionUser[] {
+  const rows = all(
+    ctx.db,
+    `SELECT * FROM users
+     WHERE email = ? COLLATE NOCASE
+        OR (google_email IS NOT NULL AND google_email = ? COLLATE NOCASE)
+        OR handle = ? COLLATE NOCASE`,
+    email,
+    email,
+    email,
+  );
+  const seen = new Set<string>();
+  const users: SessionUser[] = [];
+  for (const row of rows) {
+    const id = text(row, 'id');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    users.push(mapGoogleUser(row));
+  }
+  return users;
+}
+
+function linkGoogleIdentity(ctx: Ctx, userId: string, profile: GoogleProfile): SessionUser | 'conflict' | undefined {
+  try {
+    return transaction(ctx.db, () => {
+      const row = get(ctx.db, 'SELECT * FROM users WHERE id = ?', userId);
+      if (!row) return undefined;
+      const currentSub = maybeText(row, 'google_sub');
+      if (currentSub && currentSub !== profile.sub) return 'conflict';
+      const taken = get(ctx.db, 'SELECT id FROM users WHERE google_sub = ? AND id != ?', profile.sub, userId);
+      if (taken) return 'conflict';
+      const currentEmail = text(row, 'email').trim();
+      const currentName = text(row, 'display_name').trim();
+      const nextEmail = currentEmail || profile.email;
+      const nextName = currentName || profile.displayName;
+      run(
+        ctx.db,
+        `UPDATE users
+         SET google_sub = ?, google_email = ?, email = ?, display_name = ?, updated_at = ?
+         WHERE id = ? AND (google_sub IS NULL OR google_sub = ?)`,
+        profile.sub,
+        profile.email,
+        nextEmail,
+        nextName,
+        Date.now(),
+        userId,
+        profile.sub,
+      );
+      const updated = get(ctx.db, 'SELECT * FROM users WHERE id = ?', userId);
+      if (!updated || maybeText(updated, 'google_sub') !== profile.sub) return 'conflict';
+      if (!currentSub) {
+        audit(ctx.db, {
+          actorType: 'user',
+          actorId: userId,
+          targetType: 'user',
+          targetId: userId,
+          eventType: 'google.linked',
+          status: 'ok',
+          meta: { method: 'google' },
+        });
+      }
+      return mapGoogleUser(updated);
+    });
+  } catch (error) {
+    if (String(error).includes('UNIQUE')) return 'conflict';
+    throw error;
+  }
+}
+
+function mapGoogleUser(row: Record<string, import('node:sqlite').SQLOutputValue>): SessionUser {
   return {
     id: text(row, 'id'),
     handle: text(row, 'handle'),
@@ -304,7 +380,7 @@ function findByGoogleSub(ctx: Ctx, sub: string): SessionUser | undefined {
     role: text(row, 'role') === 'admin' ? 'admin' : 'user',
     status: text(row, 'status'),
     hasPassword: maybeText(row, 'password_hash') !== null,
-    hasGoogle: true,
+    hasGoogle: maybeText(row, 'google_sub') !== null,
     googleEmail: maybeText(row, 'google_email'),
     mustChangePassword: Number(row.must_change_password) === 1,
   };

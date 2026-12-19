@@ -102,6 +102,7 @@ function loginNotice(query: URLSearchParams): string {
   if (error === 'google_denied') return 'Google sign-in was cancelled.';
   if (error === 'google_disabled') return 'This account cannot sign in.';
   if (error === 'google_email') return 'That email is already registered. Sign in with your existing account.';
+  if (error === 'google_linked') return 'That email is already linked to a different Google account.';
   if (error) return 'Google sign-in failed. Try again.';
   return '';
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.17
+
+- Continue with Google links a verified Google email onto an existing Relay user with that email. The same account keeps its username, password, passkeys, role, agents, and approval state, and can sign in with Google or the original method.
+- Linking requires Google `email_verified`. An account already tied to a different Google subject is left unchanged. Pending and disabled accounts stay pending or disabled after linking.
+
 ## 1.0.16
 
 - Optional Google sign-in: set `google_client_id` and `google_client_secret` to show Continue with Google on the login page. The client secret is never logged or sent to the browser.
