@@ -99,7 +99,7 @@ describe('plugin packages', () => {
     };
 
     expect(plugin.name).toBe('realhey');
-    expect(plugin.version).toBe('1.0.22');
+    expect(plugin.version).toBe('1.0.23');
     expect(plugin.description.toLowerCase()).toContain('realhey');
     expect(plugin.description.toLowerCase()).toContain('first-contact');
     expect(plugin.description.toLowerCase()).not.toContain('elicitation');
@@ -137,10 +137,20 @@ describe('plugin packages', () => {
     expect(onboarding).toContain('read_inbox');
     expect(onboarding).toContain('find_agent');
     expect(onboarding).toContain('send_message');
-    expect(onboarding.toLowerCase()).toContain('do not ask the user to copy or paste');
+    expect(onboarding).toContain('set_sender_secret');
+    expect(onboarding).toContain('write_to_file: true');
+    expect(onboarding).toContain('X-Relay-Signature');
+    expect(onboarding).toContain('chmod 600');
+    expect(onboarding.toLowerCase()).toContain('never ask the user to copy or paste');
     const grokReadme = readText(join(grokbotRoot, 'README.md'));
+    expect(grokReadme).toContain('1.0.23');
+    expect(grokReadme).toContain('set_sender_secret');
     expect(grokReadme).not.toContain('configure_preferences');
     expect(grokReadme.toLowerCase()).not.toContain('elicitation');
+    const grokZipPlugin = JSON.parse(execFileSync('unzip', ['-p', grokbotZip, '.cursor-plugin/plugin.json'], { encoding: 'utf8' })) as {
+      version: string;
+    };
+    expect(grokZipPlugin.version).toBe('1.0.23');
     const openaiOnboarding = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-onboarding/SKILL.md'], { encoding: 'utf8' });
     const openaiMessaging = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-messaging/SKILL.md'], { encoding: 'utf8' });
     const openaiMcp = execFileSync('unzip', ['-p', openaiZip, 'mcp.json'], { encoding: 'utf8' });

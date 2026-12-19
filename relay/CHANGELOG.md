@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.23
+
+- Grok Bot `configure_webhook` defaults to sender-generated HMAC signing. Calling it with just `webhook_url` stores `webhook_auth_mode = hmac`, returns a `whsec_` signing secret once, and later deliveries send `X-Relay-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256>` with no `Authorization` header.
+- Passing `webhook_secret` still configures Bearer auth and never echoes the secret. Clearing the webhook resets `webhook_auth_mode` to `bearer`.
+- Existing SQLite databases gain `webhook_auth_mode` with a safe idempotent `ALTER TABLE` when the column is missing. New databases default that column to `bearer`.
+- The Grok Bot agent card shows `HMAC (X-Relay-Signature)` when that mode is active and never displays the signing secret. Saving a manual webhook secret from the UI stores Bearer auth.
+- Grok Bot onboarding configures the routine with `configure_webhook` and `UpdateRoutine(action: "set_sender_secret")` without asking the user to copy a webhook URL or secret.
+
 ## 1.0.22
 
 - Creating a new agent asks for handle, display name, client type, and auth method. Webhook URL and secret are no longer collected during creation.

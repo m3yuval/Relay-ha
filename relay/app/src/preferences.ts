@@ -3,7 +3,7 @@ export const CORE_INSTRUCTIONS =
 
 export function sessionInstructions(wake?: { clientType?: string; webhookConfigured?: boolean }): string {
   if (wake?.clientType === 'grok_bot' && wake.webhookConfigured !== true) {
-    return `${CORE_INSTRUCTIONS} If this Grok Bot webhook is not configured yet, call configure_webhook during onboarding to enable automatic incoming-message wake-ups.`;
+    return `${CORE_INSTRUCTIONS} If this Grok Bot webhook is not configured yet, call configure_webhook with just webhook_url. Relay then generates an X-Relay-Signature HMAC signing secret for automatic incoming-message wake-ups.`;
   }
   return CORE_INSTRUCTIONS;
 }

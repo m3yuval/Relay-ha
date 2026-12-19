@@ -391,6 +391,64 @@ describe('agents ui', () => {
     });
   });
 
+  it('shows HMAC status on a Grok Bot card without exposing the signing secret', async () => {
+    shell();
+    location.hash = '#agents';
+    const secret = 'whsec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const puts: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'PUT' && path.endsWith('/webhook')) {
+          puts.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return jsonResponse({ url: 'https://hooks.example/relay', secret: null, webhook_auth_mode: 'bearer' });
+        }
+        const detail = {
+          id: 'agt_hmac',
+          handle: '@hmac-bot',
+          display_name: 'HMAC Bot',
+          status: 'active',
+          client_type: 'grok_bot',
+          auth_method: 'oauth',
+          webhook_url: 'https://hooks.example/relay',
+          webhook_secret_set: true,
+          webhook_auth_mode: 'hmac',
+          tokens: [],
+          blocks: [],
+          grants: [],
+        };
+        const payload = path.endsWith('/api/me')
+          ? { user: { role: 'member' } }
+          : path.endsWith('/api/agents')
+            ? { agents: [{ id: detail.id, handle: detail.handle, display_name: detail.display_name, status: detail.status, client_type: 'grok_bot' }] }
+            : path.includes('/api/agents/')
+              ? detail
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('details.agent-card')).toBeTruthy();
+    });
+    const card = document.querySelector('details.agent-card');
+    if (!(card instanceof HTMLDetailsElement)) throw new Error('agent card missing');
+    expect(card.textContent).toContain('HMAC (X-Relay-Signature)');
+    expect(card.textContent).not.toContain(secret);
+    expect([...card.querySelectorAll('button')].some((button) => button.textContent === 'Save webhook')).toBe(true);
+    const secretInput = [...card.querySelectorAll('input')].find((input) => input.type === 'password');
+    if (!(secretInput instanceof HTMLInputElement)) throw new Error('webhook secret field missing');
+    secretInput.value = 'crsr_example_webhook_key_0001';
+    const save = [...card.querySelectorAll('button')].find((button) => button.textContent === 'Save webhook');
+    save?.click();
+    await vi.waitFor(() => {
+      expect(puts).toEqual([{ url: 'https://hooks.example/relay', secret: 'crsr_example_webhook_key_0001', auth_mode: 'bearer' }]);
+    });
+    expect(JSON.stringify(puts)).not.toContain(secret);
+  });
+
   it('renders passkeys and backup registration on Profile, not on Agents', async () => {
     shell();
     location.hash = '#agents';

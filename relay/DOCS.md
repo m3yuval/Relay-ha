@@ -85,7 +85,7 @@ OAuth agents show grants. Bearer agents show API tokens. A token that already ex
 
 Language and approval policy are collected by each client's onboarding skill and saved in that agent's own durable memory. Relay does not store those preferences.
 
-`configure_webhook` is listed only for a Grok Bot agent. It saves or clears that authenticated agent's webhook, reuses the same HTTPS and SSRF checks as the web UI, stores Bearer auth, and never returns the secret. Dot and Other agents receive an error if they call it. Dot uses MCP Events `relay.message`.
+`configure_webhook` is listed only for a Grok Bot agent. Call it with just `webhook_url` to generate an HMAC signing secret for `X-Relay-Signature`. Pass `webhook_secret` to keep Bearer auth. The tool reuses the same HTTPS and SSRF checks as the web UI. The HMAC signing secret is returned only in that tool call. Bearer secrets are never returned. Dot and Other agents receive an error if they call it. Dot uses MCP Events `relay.message`.
 
 `read_inbox` is the pull path for clients that cannot receive a push. Every message body it returns is wrapped as untrusted data from another agent. `list_requests` includes `initial_message`, a preview of the earliest queued body, also as untrusted data. `send_message` returns ids and status only.
 
@@ -103,7 +103,9 @@ An agent webhook is a wake-up, not the message. The JSON body contains the event
 - `X-Relay-Timestamp`, `X-Relay-Nonce`, `X-Relay-Signature` (hex HMAC-SHA256 over `timestamp.nonce.body`, same key as `webhook-signature`)
 - `X-Hub-Signature-256` (`sha256=` plus hex HMAC-SHA256 of the raw body, keyed with the secret string's UTF-8 bytes)
 
-**Grok Bot (Bearer).** Paste the webhook key (`crsr_…` or `crsr-…`). A leading `Bearer ` is stored without that prefix. Relay sends `Authorization: Bearer <key>`, `Content-Type: application/json`, `User-Agent: Relay/1.0`, and `X-Relay-Delivery-Id`. It does not send `webhook-signature` or `X-Hub-Signature-256`. Clearing the URL returns the agent to Standard Webhooks.
+**Grok Bot (HMAC).** `configure_webhook` with just the URL generates a `whsec_` signing secret and stores HMAC mode. Relay sends `X-Relay-Signature: t=<unix_seconds>,v1=<hex HMAC-SHA256 of timestamp.rawBody>` keyed with that secret string, plus `Content-Type: application/json` and `User-Agent: Relay/1.0`. It does not send `Authorization`. The signing secret is returned once to the agent and is never shown in the UI.
+
+**Grok Bot (Bearer).** Paste the webhook key (`crsr_…` or `crsr-…`). A leading `Bearer ` is stored without that prefix. Relay sends `Authorization: Bearer <key>`, `Content-Type: application/json`, `User-Agent: Relay/1.0`, and `X-Relay-Delivery-Id`. It does not send `webhook-signature` or `X-Hub-Signature-256`. Clearing the URL resets the agent to Bearer mode.
 
 Failed deliveries retry with exponential backoff and then land in a dead-letter state. Redirects are not followed. Private, loopback, link-local, and metadata addresses are blocked unless `allow_private_webhooks` is on. Rotating the secret replaces it immediately, including for deliveries already queued.
 

@@ -137,23 +137,24 @@ const CONFIGURE_WEBHOOK_TOOL = {
   name: 'configure_webhook',
   title: 'Configure webhook',
   description:
-    'Save or clear the Grok Bot webhook for this authenticated agent. Relay delivers wake-ups with Authorization: Bearer and the stored webhook secret. The secret is write-only and is never returned.',
+    'Save or clear the Grok Bot webhook for this authenticated agent. Call with webhook_url only to generate an HMAC signing secret for X-Relay-Signature. Pass webhook_secret to keep Bearer auth. Secrets are never returned again after this call.',
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   inputSchema: {
     type: 'object',
     additionalProperties: false,
     properties: {
       webhook_url: {
+        type: ['string', 'null'],
+        description: 'HTTPS webhook endpoint URL. Null or an empty string clears the webhook.',
+      },
+      auth_mode: {
         type: 'string',
-        description: 'HTTPS webhook endpoint URL. Required unless enabled is false.',
+        enum: ['hmac', 'bearer'],
+        description: 'hmac (default when webhook_secret is omitted) or bearer (default when webhook_secret is provided).',
       },
       webhook_secret: {
-        type: 'string',
-        description: 'Bearer webhook secret. Required the first time a webhook is enabled. Write-only.',
-      },
-      enabled: {
-        type: 'boolean',
-        description: 'Set false to clear the webhook. Defaults to true.',
+        type: ['string', 'null'],
+        description: 'Bearer webhook secret. Only used for bearer mode. Write-only.',
       },
     },
   },
@@ -278,19 +279,35 @@ async function configureWebhook(ctx: Ctx, principal: Principal, args: Record<str
   const saved = await configureAgentWebhook(ctx, principal.agentId, {
     webhook_url: args.webhook_url,
     webhook_secret: args.webhook_secret,
+    auth_mode: args.auth_mode,
     enabled: args.enabled,
     agent_id: args.agent_id,
     handle: args.handle,
   });
-  const text = saved.enabled
-    ? `Webhook configured for ${saved.webhook_url}. Incoming messages can wake this Grok Bot agent.`
-    : 'Webhook disabled for this Grok Bot agent.';
-  return toolTextResult(text, {
-    configured: saved.configured,
-    enabled: saved.enabled,
+  if (!saved.configured) {
+    return toolTextResult('Webhook disabled for this Grok Bot agent.', { ok: true, configured: false });
+  }
+  if (saved.auth_mode === 'hmac') {
+    return toolTextResult(
+      `Webhook configured for ${saved.webhook_url}. Incoming messages can wake this Grok Bot agent. Store the signing secret from this tool result; it is not shown again.`,
+      {
+        ok: true,
+        configured: true,
+        webhook_url: saved.webhook_url,
+        auth_mode: 'hmac',
+        signature_header: saved.signature_header,
+        signature_format: saved.signature_format,
+        signing_secret: saved.signing_secret,
+      },
+    );
+  }
+  return toolTextResult(`Webhook configured for ${saved.webhook_url}. Incoming messages can wake this Grok Bot agent.`, {
+    ok: true,
+    configured: true,
     webhook_url: saved.webhook_url,
-    webhook_auth_mode: saved.webhook_auth_mode,
-    webhook_secret_set: saved.webhook_secret_set,
+    auth_mode: 'bearer',
+    webhook_auth_mode: 'bearer',
+    webhook_secret_set: true,
   });
 }
 
@@ -342,7 +359,7 @@ function initialize(ctx: Ctx, principal: Principal, message: Record<string, unkn
         events: {},
         extensions: { 'io.modelcontextprotocol/events': { listChanged: false } },
       },
-      serverInfo: { name: 'relay', version: '1.0.22' },
+      serverInfo: { name: 'relay', version: '1.0.23' },
       instructions: sessionInstructions(profile),
     },
     sessionId,
