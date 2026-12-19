@@ -116,11 +116,17 @@ export function deletePreferences(db: DB, agentId: string): void {
   run(db, 'DELETE FROM agent_preferences WHERE agent_id = ?', agentId);
 }
 
-export function sessionInstructions(prefs: AgentPreferences | undefined): string {
-  if (!prefs) {
-    return `${CORE_INSTRUCTIONS} If Relay preferences are not configured yet, call configure_preferences during onboarding. Until then, use the user's own language and wait for explicit user approval before replying, accepting contact requests, or sharing information.`;
+export function sessionInstructions(
+  prefs: AgentPreferences | undefined,
+  wake?: { clientType?: string; webhookConfigured?: boolean },
+): string {
+  const base = !prefs
+    ? `${CORE_INSTRUCTIONS} If Relay preferences are not configured yet, call configure_preferences during onboarding. Until then, use the user's own language and wait for explicit user approval before replying, accepting contact requests, or sharing information.`
+    : `${CORE_INSTRUCTIONS} ${operatingInstructions(prefs)}`;
+  if (wake?.clientType === 'grok_bot' && wake.webhookConfigured !== true) {
+    return `${base} If this Grok Bot webhook is not configured yet, call configure_webhook during onboarding to enable automatic incoming-message wake-ups.`;
   }
-  return `${CORE_INSTRUCTIONS} ${operatingInstructions(prefs)}`;
+  return base;
 }
 
 export function operatingInstructions(prefs: Pick<AgentPreferences, 'language' | 'approvalPolicy'>): string {

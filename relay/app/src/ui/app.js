@@ -246,27 +246,8 @@ async function renderAgents(root, options = {}) {
   authMethod.setAttribute('name', 'auth_method');
   const discover = el('input', { type: 'checkbox', checked: 'checked' });
   const discoverLabel = el('label', { class: 'choice' }, [discover, document.createTextNode('Discoverable')]);
-  const webhookUrl = el('input', { name: 'webhook_url', placeholder: 'https://example.com/hooks/relay' });
-  const webhookMode = el('select', { name: 'webhook_auth_mode' });
-  webhookMode.append(
-    el('option', { value: 'bearer', text: 'Grok Bot (Bearer)' }),
-    el('option', { value: 'signature', text: 'Standard Webhooks (Generic)' }),
-  );
-  webhookMode.value = 'bearer';
-  const webhookSecret = el('input', { name: 'webhook_secret', type: 'password', autocomplete: 'new-password', spellcheck: 'false' });
-  const webhookBox = el('div', { class: 'create-webhook' }, [
-    field('Webhook URL', webhookUrl),
-    field('Webhook type', webhookMode),
-    field('Webhook key', webhookSecret),
-  ]);
   function syncCreateClient() {
     if (clientType.value === 'dot') authMethod.value = 'oauth';
-    const grok = clientType.value === 'grok_bot';
-    if (grok) {
-      if (!webhookBox.isConnected) discoverLabel.before(webhookBox);
-    } else {
-      webhookBox.remove();
-    }
   }
   clientType.addEventListener('change', syncCreateClient);
   const formStatus = el('p', { class: 'status' });
@@ -284,7 +265,7 @@ async function renderAgents(root, options = {}) {
     event.preventDefault();
     formStatus.textContent = '';
     try {
-      const created = await api('/api/agents', {
+      await api('/api/agents', {
         method: 'POST',
         body: {
           handle: handle.value,
@@ -294,12 +275,6 @@ async function renderAgents(root, options = {}) {
           auth_method: authMethod.value,
         },
       });
-      if (clientType.value === 'grok_bot' && webhookUrl.value.trim()) {
-        await api(`/api/agents/${created.agent.id}/webhook`, {
-          method: 'PUT',
-          body: { url: webhookUrl.value.trim(), secret: webhookSecret.value, auth_mode: webhookMode.value },
-        });
-      }
       renderAgents(root);
     } catch (error) {
       formStatus.textContent = error.message;

@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { agentMcpProfile, configureAgentWebhook } from './agents.js';
 import type { Ctx } from './context.js';
 import { get, int, run, text } from './db.js';
 import { isAppError } from './errors.js';
@@ -180,6 +181,32 @@ const TOOLS = [
   },
 ];
 
+const CONFIGURE_WEBHOOK_TOOL = {
+  name: 'configure_webhook',
+  title: 'Configure webhook',
+  description:
+    'Save or clear the Grok Bot webhook for this authenticated agent. Relay delivers wake-ups with Authorization: Bearer and the stored webhook secret. The secret is write-only and is never returned.',
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      webhook_url: {
+        type: 'string',
+        description: 'HTTPS webhook endpoint URL. Required unless enabled is false.',
+      },
+      webhook_secret: {
+        type: 'string',
+        description: 'Bearer webhook secret. Required the first time a webhook is enabled. Write-only.',
+      },
+      enabled: {
+        type: 'boolean',
+        description: 'Set false to clear the webhook. Defaults to true.',
+      },
+    },
+  },
+};
+
 export function registerMcp(ctx: Ctx): void {
   ctx.app.get('/mcp', async (req, reply) => stream(ctx, req, reply));
   ctx.app.delete('/mcp', async (req, reply) => removeSession(ctx, req, reply));
@@ -236,7 +263,7 @@ async function handlePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) {
 
 async function dispatch(ctx: Ctx, principal: Principal, method: string, params: Record<string, unknown>): Promise<unknown> {
   if (method === 'ping') return {};
-  if (method === 'tools/list') return { tools: TOOLS };
+  if (method === 'tools/list') return { tools: toolsFor(ctx, principal) };
   if (method === 'tools/call') return callTool(ctx, principal, params);
   if (method === 'events/list') return listEventTypes();
   if (method === 'events/subscribe') {
@@ -257,7 +284,12 @@ async function dispatch(ctx: Ctx, principal: Principal, method: string, params: 
   throw Object.assign(new Error('Method not found'), { code: -32601 });
 }
 
-function callTool(ctx: Ctx, principal: Principal, params: Record<string, unknown>) {
+function toolsFor(ctx: Ctx, principal: Principal) {
+  const profile = agentMcpProfile(ctx, principal.agentId);
+  return profile.clientType === 'grok_bot' ? [...TOOLS, CONFIGURE_WEBHOOK_TOOL] : TOOLS;
+}
+
+async function callTool(ctx: Ctx, principal: Principal, params: Record<string, unknown>) {
   const name = strField(params, 'name');
   const args = asObject(params.arguments) ?? {};
   if (!name) throw Object.assign(new Error('Tool name is required.'), { code: -32602 });
@@ -291,7 +323,28 @@ function callTool(ctx: Ctx, principal: Principal, params: Record<string, unknown
     return toolPayload(ackMessage(ctx, principal, messageId));
   }
   if (name === 'configure_preferences') return configurePreferences(ctx, principal, args);
+  if (name === 'configure_webhook') return configureWebhook(ctx, principal, args);
   throw Object.assign(new Error('Unknown tool.'), { code: -32602 });
+}
+
+async function configureWebhook(ctx: Ctx, principal: Principal, args: Record<string, unknown>) {
+  const saved = await configureAgentWebhook(ctx, principal.agentId, {
+    webhook_url: args.webhook_url,
+    webhook_secret: args.webhook_secret,
+    enabled: args.enabled,
+    agent_id: args.agent_id,
+    handle: args.handle,
+  });
+  const text = saved.enabled
+    ? `Webhook configured for ${saved.webhook_url}. Incoming messages can wake this Grok Bot agent.`
+    : 'Webhook disabled for this Grok Bot agent.';
+  return preferenceToolResult(text, {
+    configured: saved.configured,
+    enabled: saved.enabled,
+    webhook_url: saved.webhook_url,
+    webhook_auth_mode: saved.webhook_auth_mode,
+    webhook_secret_set: saved.webhook_secret_set,
+  });
 }
 
 function configurePreferences(ctx: Ctx, principal: Principal, args: Record<string, unknown>) {
@@ -493,6 +546,7 @@ function initialize(ctx: Ctx, principal: Principal, message: Record<string, unkn
     now,
     now + SESSION_TTL,
   );
+  const profile = agentMcpProfile(ctx, principal.agentId);
   return rpcOk(
     reply,
     message.id,
@@ -503,8 +557,8 @@ function initialize(ctx: Ctx, principal: Principal, message: Record<string, unkn
         events: {},
         extensions: { 'io.modelcontextprotocol/events': { listChanged: false } },
       },
-      serverInfo: { name: 'relay', version: '1.0.21' },
-      instructions: sessionInstructions(loadPreferences(ctx.db, principal.agentId)),
+      serverInfo: { name: 'relay', version: '1.0.22' },
+      instructions: sessionInstructions(loadPreferences(ctx.db, principal.agentId), profile),
     },
     sessionId,
     sse,

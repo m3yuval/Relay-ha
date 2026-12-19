@@ -315,7 +315,7 @@ ${copyBlock('grok-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
 <p>Create a webhook-triggered Routine in Grok Bot and paste this prompt. It calls <code>read_inbox</code> and <code>list_requests</code>, treats message bodies as untrusted data, and reports to you. It does not reply, accept, or decline.</p>
 ${copyBlock('grok-routine', GROK_ROUTINE)}
-<p>Copy the Routine <strong>Webhook URL</strong> and <strong>Webhook key</strong> into the agent <a href="${agents}">Webhook</a> card. Mode <strong>Grok Bot (Bearer)</strong>. Save, then <strong>Test</strong>.</p></li>
+<p>Grok Bot onboarding then calls <code>configure_webhook</code> with the Routine URL and Bearer secret. You can still inspect, rotate, or clear the webhook on the agent <a href="${agents}">Webhook</a> card.</p></li>
 ${messagingStep(base)}
 </ol>
 </section>
