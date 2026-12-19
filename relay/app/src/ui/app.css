@@ -21,8 +21,15 @@
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); }
-.shell { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
+img, svg { max-width: 100%; }
+.shell {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem max(1rem, env(safe-area-inset-right)) 3rem max(1rem, env(safe-area-inset-left));
+  padding-bottom: max(3rem, env(safe-area-inset-bottom));
+}
 .mark { display: inline-flex; align-items: center; gap: 0.55rem; letter-spacing: 0.14em; text-transform: uppercase; font-size: 0.75rem; margin: 0; }
 .brand { display: flex; align-items: center; gap: 0.9rem; }
 .brand h1 { margin-top: 0.15rem; }
@@ -40,6 +47,7 @@ button, .ghost, a.tab {
   padding: 0.35rem 0.8rem;
   cursor: pointer;
   text-decoration: none;
+  max-width: 100%;
 }
 a.tab[aria-current="page"], button[aria-pressed="true"] {
   background: var(--accent);
@@ -59,6 +67,7 @@ button.danger { color: var(--warn); border-color: var(--warn); }
 details.card > summary {
   cursor: pointer;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 details.card[open] > summary { margin-bottom: 0.7rem; }
 details.agent-card > summary {
@@ -84,7 +93,7 @@ details.agent-card details.card { margin: 0.4rem 0; padding: 0.55rem 0.75rem; }
   justify-content: space-between;
   min-width: 0;
 }
-.agent-handle { font-weight: 500; }
+.agent-handle { font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
 .agent-meta {
   display: inline-flex;
   flex-wrap: wrap;
@@ -103,13 +112,27 @@ details.agent-card details.card { margin: 0.4rem 0; padding: 0.55rem 0.75rem; }
 .pending-requests h2 { margin-top: 0.2rem; }
 label { display: grid; gap: 0.25rem; margin: 0.55rem 0; font-size: 0.95rem; }
 label.choice { display: flex; align-items: center; gap: 0.45rem; }
-input, select {
+input, select, textarea {
   font: inherit;
+  font-size: 16px;
   padding: 0.45rem 0.55rem;
   border-radius: 0.55rem;
   border: 1px solid var(--line);
   background: transparent;
   color: inherit;
+  max-width: 100%;
+}
+label input:not([type="checkbox"]):not([type="radio"]),
+label select,
+.auth-card input,
+.consent-create input,
+.consent-create select,
+.create-password-form input { width: 100%; }
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
 }
 .hint, .status, .muted { color: var(--muted); font-size: 0.92rem; }
 .warn { color: var(--warn); }
@@ -144,7 +167,7 @@ input, select {
   background: transparent;
   max-width: 100%;
 }
-.pill span { cursor: default; }
+.pill span { cursor: default; overflow-wrap: anywhere; min-width: 0; }
 button.revoke {
   width: 1.45rem;
   height: 1.45rem;
@@ -154,8 +177,8 @@ button.revoke {
   flex: 0 0 auto;
 }
 .meta { margin: 0.2rem 0 0; font-size: 0.95rem; }
-code { font-family: ui-monospace, monospace; font-size: 0.88em; }
-.secret { word-break: break-all; }
+code { font-family: ui-monospace, monospace; font-size: 0.88em; overflow-wrap: anywhere; word-break: break-word; }
+.secret { word-break: break-all; overflow-wrap: anywhere; }
 a { color: inherit; }
 .guide { margin-top: 0.4rem; }
 .guide h2 { margin-top: 0.2rem; }
@@ -171,6 +194,7 @@ a { color: inherit; }
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-word;
+  max-width: 100%;
 }
 .copy-block button { justify-self: start; }
 .shell.wide { max-width: 72rem; }
@@ -228,8 +252,8 @@ a { color: inherit; }
   padding: 0.85rem 1rem;
 }
 .agent-tile { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }
-.tile-title { font-weight: 500; margin: 0; }
-.tile-meta { margin: 0.2rem 0 0; }
+.tile-title { font-weight: 500; margin: 0; overflow-wrap: anywhere; }
+.tile-meta { margin: 0.2rem 0 0; overflow-wrap: anywhere; }
 .status-dot {
   width: 0.55rem;
   height: 0.55rem;
@@ -267,8 +291,9 @@ a { color: inherit; }
 .mcp-bar code {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+  word-break: break-all;
   white-space: nowrap;
   border: 1px solid var(--line);
   border-radius: 0.7rem;
@@ -284,7 +309,7 @@ a { color: inherit; }
   border: 1px solid var(--line);
   border-radius: 0.85rem;
 }
-.handle-main { display: flex; flex-wrap: wrap; gap: 0.35rem 0.55rem; align-items: center; min-width: 0; }
+.handle-main { display: flex; flex-wrap: wrap; gap: 0.35rem 0.55rem; align-items: center; min-width: 0; overflow-wrap: anywhere; }
 .handle-row form { margin: 0; }
 .badge-live { color: #0f6e56; border-color: #0f6e56; }
 button.home-new { background: #0f6e56; color: #fff; border-color: transparent; }
@@ -301,8 +326,8 @@ a.tab.home-onboarding {
   border-color: transparent;
 }
 .admin-section + .admin-section { margin-top: 1.6rem; }
-.admin-meta { display: grid; gap: 0.15rem; margin: 0 0 0.75rem; }
-.admin-meta p { margin: 0; }
+.admin-meta { display: grid; gap: 0.15rem; margin: 0 0 0.75rem; min-width: 0; }
+.admin-meta p { margin: 0; overflow-wrap: anywhere; }
 .legal p, .legal h2 { margin: 0.55rem 0; }
 .legal h2 { font-size: 1.02rem; font-weight: 500; }
 .auth-block + .auth-block { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
@@ -344,9 +369,100 @@ a.tab.home-onboarding {
 .consent-create select { width: 100%; }
 .password-notice p { margin: 0.2rem 0; }
 .password-notice a { color: var(--accent); font-weight: 500; }
+@media (max-width: 860px) {
+  .nav {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem 0.7rem;
+  }
+  .nav .tabs {
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    overflow: visible;
+    gap: 0.4rem;
+  }
+  .nav #logout { margin-left: auto; }
+}
+
 @media (max-width: 720px) {
+  .shell { padding-top: 1rem; }
   .home-grid { grid-template-columns: 1fr; }
   .home-head { align-items: stretch; flex-direction: column; }
-  .auth-card button { width: 100%; }
+  .home-head h1 { font-size: 1.7rem; }
+  .auth-card button,
+  .card form > button,
+  .consent-create button,
+  .delete-handle button,
+  .create-password > button,
+  .handle-row form button,
+  details.card > button {
+    width: 100%;
+  }
+  .auth-card button,
+  .google-signin { min-height: 2.75rem; }
   .handle-row { align-items: stretch; flex-direction: column; }
+  .handle-row form { width: 100%; }
+  button, .ghost, a.tab, .google-signin {
+    min-height: 2.75rem;
+    padding: 0.55rem 0.95rem;
+  }
+  button.revoke {
+    width: 2.15rem;
+    height: 2.15rem;
+    min-height: 2.15rem;
+    padding: 0;
+  }
+  .nav .tab { padding: 0.5rem 0.8rem; }
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    min-height: 2.75rem;
+    font-size: 16px;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+  label.choice { min-height: 2.75rem; }
+  .row,
+  .attention-row,
+  .mcp-bar,
+  .client-type {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .row > button,
+  .row > input,
+  .row > select,
+  .attention-row .row,
+  .mcp-bar button,
+  .client-type button,
+  .client-type label {
+    width: 100%;
+    max-width: none;
+  }
+  .client-type label { flex: 1 1 auto; }
+  .agent-summary {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+  }
+  .agent-meta { justify-content: flex-start; }
+  .mcp-bar code {
+    white-space: normal;
+    width: 100%;
+  }
+  .convo-list a {
+    flex-wrap: wrap;
+    align-items: baseline;
+  }
+  details.card > summary {
+    min-height: 2.75rem;
+    padding-block: 0.45rem;
+  }
+  details.agent-card > summary { align-items: flex-start; }
+  .copy-block button { width: 100%; justify-self: stretch; }
 }

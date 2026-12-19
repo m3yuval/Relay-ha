@@ -1021,9 +1021,19 @@ describe('login page', () => {
     expect(html).toContain('Username or email');
     expect(html).toContain('name="password"');
     expect(html).toContain('Sign in with passkey');
+    expect(html).toContain('width=device-width');
     expect(html).not.toContain('<details');
     expect(html).not.toContain('<summary>');
     expect(html).not.toContain('Continue with Google');
+  });
+
+  it('includes mobile layout rules for navigation, tap targets, and input text size', () => {
+    const css = readFileSync('src/ui/app.css', 'utf8');
+    expect(css).toContain('@media (max-width: 860px)');
+    expect(css).toContain('@media (max-width: 720px)');
+    expect(css).toContain('flex-wrap: wrap');
+    expect(css).toContain('min-height: 2.75rem');
+    expect(css).toContain('font-size: 16px');
   });
 
   it('renders Continue with Google when Google SSO is configured', () => {
