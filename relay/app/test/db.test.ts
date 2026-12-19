@@ -37,9 +37,9 @@ describe('webhook_auth_mode migration', () => {
     expect(String(authMethod?.type).toUpperCase()).toBe('TEXT');
     expect(Number(authMethod?.notnull)).toBe(1);
     expect(String(authMethod?.dflt_value ?? '')).toContain('oauth');
-    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(5);
+    expect(Number(get(db, 'SELECT MAX(version) AS version FROM schema_migrations')?.version)).toBe(6);
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
     db.close();
   });
 
@@ -73,7 +73,7 @@ describe('webhook_auth_mode migration', () => {
       auth_method: 'oauth',
     });
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
     db.close();
   });
 
@@ -93,7 +93,7 @@ describe('webhook_auth_mode migration', () => {
     `);
     expect(() => migrate(db)).not.toThrow();
     expect(get(db, 'SELECT webhook_auth_mode FROM agents WHERE id = ?', 'agt_ready')?.webhook_auth_mode).toBe('signature');
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
     db.close();
   });
 });
@@ -152,7 +152,7 @@ describe('client_type and auth_method migration', () => {
     db.exec(`UPDATE agents SET auth_method = 'oauth' WHERE id = 'agt_token'`);
     migrate(db);
     expect(kind('agt_token')).toMatchObject({ auth_method: 'oauth' });
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((row) => Number(row.version))).toEqual([1, 2, 3, 4, 5, 6]);
     db.close();
   });
 
@@ -232,7 +232,7 @@ describe('password columns migration', () => {
     expect(row).toMatchObject({ handle: 'alice', role: 'admin', password_hash: null, must_change_password: 0 });
     migrate(db);
     expect(get(db, 'SELECT password_hash FROM users WHERE id = ?', 'usr_alice')?.password_hash).toBeNull();
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5, 6]);
     db.close();
   });
 });
@@ -249,7 +249,19 @@ describe('google columns migration', () => {
     expect(String(google?.sql ?? '')).toMatch(/google_sub/);
     expect(String(google?.sql ?? '')).toMatch(/WHERE google_sub IS NOT NULL/);
     migrate(db);
-    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5]);
+    expect(all(db, 'SELECT version FROM schema_migrations ORDER BY version').map((item) => Number(item.version))).toEqual([1, 2, 3, 4, 5, 6]);
+    db.close();
+  });
+});
+
+describe('agent preferences migration', () => {
+  it('creates agent_preferences and session capabilities on a fresh database', () => {
+    const db = tempDb();
+    migrate(db);
+    const columns = all(db, 'PRAGMA table_info(agent_preferences)').map((row) => String(row.name));
+    expect(columns).toEqual(['agent_id', 'preferred_language', 'approval_policy', 'preferences_configured_at']);
+    const sessionColumns = all(db, 'PRAGMA table_info(mcp_sessions)').map((row) => String(row.name));
+    expect(sessionColumns).toContain('capabilities_json');
     db.close();
   });
 });

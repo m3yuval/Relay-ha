@@ -277,6 +277,7 @@ CREATE TABLE mcp_sessions (
   id TEXT PRIMARY KEY,
   agent_id TEXT NOT NULL,
   protocol_version TEXT NOT NULL,
+  capabilities_json TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
@@ -380,6 +381,13 @@ export function migrate(db: DB): void {
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 5, Date.now());
     });
   }
+  if (schemaVersion(db) < 6) {
+    transaction(db, () => {
+      ensureAgentPreferences(db);
+      ensureMcpSessionCapabilities(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 6, Date.now());
+    });
+  }
 }
 
 function schemaVersion(db: DB): number {
@@ -451,6 +459,25 @@ function ensureGoogleColumns(db: DB): void {
       created_at INTEGER NOT NULL
     );
   `);
+}
+
+function ensureAgentPreferences(db: DB): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_preferences (
+      agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+      preferred_language TEXT NOT NULL,
+      approval_policy TEXT NOT NULL CHECK (approval_policy IN ('always_ask', 'trusted_contacts_auto', 'autonomous')),
+      preferences_configured_at INTEGER NOT NULL
+    );
+  `);
+}
+
+function ensureMcpSessionCapabilities(db: DB): void {
+  if (!tableExists(db, 'mcp_sessions')) return;
+  const names = new Set(all(db, 'PRAGMA table_info(mcp_sessions)').map((column) => String(column.name)));
+  if (!names.has('capabilities_json')) {
+    db.exec(`ALTER TABLE mcp_sessions ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '{}'`);
+  }
 }
 
 function tableExists(db: DB, name: string): boolean {
