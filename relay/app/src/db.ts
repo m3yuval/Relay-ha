@@ -374,6 +374,12 @@ export function migrate(db: DB): void {
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 4, Date.now());
     });
   }
+  if (schemaVersion(db) < 5) {
+    transaction(db, () => {
+      ensureGoogleColumns(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 5, Date.now());
+    });
+  }
 }
 
 function schemaVersion(db: DB): number {
@@ -422,6 +428,29 @@ function ensurePasswordColumns(db: DB): void {
   if (!names.has('must_change_password')) {
     db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
   }
+}
+
+function ensureGoogleColumns(db: DB): void {
+  if (tableExists(db, 'users')) {
+    const names = new Set(all(db, 'PRAGMA table_info(users)').map((column) => String(column.name)));
+    if (!names.has('google_sub')) {
+      db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+    }
+    if (!names.has('google_email')) {
+      db.exec('ALTER TABLE users ADD COLUMN google_email TEXT');
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users (google_sub) WHERE google_sub IS NOT NULL');
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS google_oauth_states (
+      state TEXT PRIMARY KEY,
+      nonce TEXT NOT NULL,
+      code_verifier TEXT NOT NULL,
+      next_path TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+  `);
 }
 
 function tableExists(db: DB, name: string): boolean {

@@ -26,3 +26,12 @@ configuration:
   openai_apps_challenge:
     name: OpenAI apps challenge
     description: Optional domain-verification token served at /.well-known/openai-apps-challenge. Leave empty to disable that endpoint.
+  google_client_id:
+    name: Google client ID
+    description: OAuth client ID for Continue with Google. Leave empty, together with the client secret, to hide Google sign-in.
+  google_client_secret:
+    name: Google client secret
+    description: OAuth client secret for Continue with Google. Leave empty to disable Google sign-in. This value is never shown in the web UI or logs.
+  google_auto_approve:
+    name: Auto-approve Google users
+    description: Approve new Google accounts immediately. Turn off to leave them pending until an admin approves them.

@@ -104,7 +104,7 @@ function card(title, bodyNodes, options = {}) {
 
 function signedInPath() {
   const params = new URLSearchParams(location.search);
-  const next = params.get('return');
+  const next = params.get('next') || params.get('return');
   const safe = next && next.startsWith('/') && !next.startsWith('//') && !next.includes('\\') && (next === '/app' || next === '/onboarding' || next.startsWith('/oauth/'));
   return safe ? `${base}${next}` : `${base}/app`;
 }
@@ -574,12 +574,12 @@ async function renderProfile(root) {
   const user = me.user ?? {};
   const username = plainUsername(user.handle);
   const listed = passkeys.passkeys ?? [];
-  const lockLast = !accountHasPassword(user) && listed.length <= 1;
+  const lockLast = !accountHasPassword(user) && !accountHasGoogle(user) && listed.length <= 1;
   const passkeyNodes = listed.length === 0
     ? [el('p', { class: 'muted', text: 'No passkeys yet.' })]
     : listed.map((passkey) => passkeyRow(passkey, lockLast, root));
   if (lockLast && listed.length === 1) {
-    passkeyNodes.push(el('p', { class: 'hint', text: 'Set a password or add another passkey before deleting your last passkey.' }));
+    passkeyNodes.push(el('p', { class: 'hint', text: 'Set a password, keep Google sign-in, or add another passkey before deleting your last passkey.' }));
   }
   const backup = el('button', { type: 'button', text: 'Add backup passkey' });
   const note = el('p', { class: 'status', id: 'passkey-status' });
@@ -613,6 +613,11 @@ async function renderProfile(root) {
 function accountHasPassword(user) {
   if (typeof user?.hasPassword === 'boolean') return user.hasPassword;
   return Boolean(user?.has_password);
+}
+
+function accountHasGoogle(user) {
+  if (typeof user?.hasGoogle === 'boolean') return user.hasGoogle;
+  return Boolean(user?.has_google);
 }
 
 function passwordCard(user, root) {

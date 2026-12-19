@@ -95,7 +95,7 @@ describe('passkey deletion', () => {
       expect(blocked.statusCode).toBe(400);
       expect(json(blocked)).toEqual({
         error: 'cannot_delete_last_auth_method',
-        message: 'Set a password or add another passkey before deleting your last passkey.',
+        message: 'Set a password, keep Google sign-in, or add another passkey before deleting your last passkey.',
       });
       const after = json<{ passkeys: unknown[] }>(await api(test.app, { url: '/api/auth/passkeys', cookie: alice.cookie }));
       expect(after.passkeys).toHaveLength(1);

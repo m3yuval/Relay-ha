@@ -131,6 +131,7 @@ export function registerHuman(ctx: Ctx): void {
     });
 
     app.get('/api/me', async (req) => ({ user: publicUser(requireUser(ctx, req)) }));
+    app.get('/api/auth/me', async (req) => ({ user: publicUser(requireUser(ctx, req)) }));
     app.get('/api/auth/passkeys', async (req) => ({ passkeys: listPasskeys(ctx, requireUser(ctx, req).id) }));
     app.delete('/api/auth/passkeys/:id', async (req) => {
       deletePasskey(ctx, requireUser(ctx, req), param(req, 'id'));

@@ -1,5 +1,5 @@
-import { canonicalResource, uiBase } from '../origin.js';
-import type { Config } from '../config.js';
+import { canonicalResource, safeRelativePath, uiBase } from '../origin.js';
+import { googleSsoEnabled, type Config } from '../config.js';
 import type { FastifyRequest } from 'fastify';
 
 export function escapeHtml(value: string): string {
@@ -60,12 +60,23 @@ function logo(base: string, variant: 'hero' | 'mark'): string {
 
 export function loginPage(req: FastifyRequest, config: Config): string {
   const base = escapeHtml(uiBase(req, config));
+  const query = new URL(req.url, 'http://relay.local').searchParams;
+  const next = safeRelativePath(query.get('next') ?? undefined) ?? safeRelativePath(query.get('return') ?? undefined);
+  const googleHref = next
+    ? `${base}/api/auth/google/start?next=${encodeURIComponent(next)}`
+    : `${base}/api/auth/google/start`;
+  const google = googleSsoEnabled(config)
+    ? `<a class="google-signin" href="${escapeHtml(googleHref)}">${googleMark()}<span>Continue with Google</span></a>
+<p class="auth-divider"><span>or sign in with username</span></p>`
+    : '';
+  const notice = loginNotice(query);
   return page(
     req,
     config,
     'Sign in · Relay',
     `<header class="top brand">${logo(base, 'hero')}<div><p class="mark">Relay</p><h1>Sign in</h1></div></header>
 <section class="card auth-card">
+${google}
 <form id="login-form">
 <div class="auth-block">
 <p class="section-label">Username and password</p>
@@ -79,10 +90,24 @@ export function loginPage(req: FastifyRequest, config: Config): string {
 <button type="button" id="passkey-signin" class="ghost">Sign in with passkey</button>
 </div>
 <p class="hint"><a href="register">Request an account</a></p>
-<p id="login-status" class="status" role="status"></p>
+<p id="login-status" class="status" role="status">${escapeHtml(notice)}</p>
 </form>
 </section>`,
   );
+}
+
+function loginNotice(query: URLSearchParams): string {
+  if (query.get('pending') === '1') return 'An admin still needs to approve this account.';
+  const error = query.get('error');
+  if (error === 'google_denied') return 'Google sign-in was cancelled.';
+  if (error === 'google_disabled') return 'This account cannot sign in.';
+  if (error === 'google_email') return 'That email is already registered. Sign in with your existing account.';
+  if (error) return 'Google sign-in failed. Try again.';
+  return '';
+}
+
+function googleMark(): string {
+  return `<svg class="google-mark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7z"/><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1C3.4 21.3 7.4 24 12 24z"/><path fill="#FBBC05" d="M5.4 14.4c-.2-.7-.4-1.5-.4-2.4s.1-1.6.4-2.4V6.5H1.4C.5 8.2 0 10.1 0 12s.5 3.8 1.4 5.5l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.4 0 3.4 2.7 1.4 6.5l4 3.1C6.3 6.8 8.9 4.8 12 4.8z"/></svg>`;
 }
 
 export function registerPage(req: FastifyRequest, config: Config): string {
@@ -161,7 +186,16 @@ export function consentPage(
     .join('');
   const chooser =
     input.agents.length === 0
-      ? '<p>Create an agent before approving a client.</p>'
+      ? `<p>Create your first agent to approve this client.</p>
+<form method="post" action="${base}/oauth/authorize" class="consent-create">
+<input type="hidden" name="request_id" value="${requestId}">
+<input type="hidden" name="create_agent" value="1">
+<label>Handle<input name="handle" required placeholder="alice-bot" autocomplete="off"></label>
+<label>Display name<input name="display_name" required placeholder="Alice Bot" autocomplete="off"></label>
+<label>Client type<select name="client_type"><option value="grok_bot">Grok Bot</option><option value="dot">Dot</option><option value="other">Other</option></select></label>
+<button type="submit">Create agent</button>
+</form>
+<p class="hint">After the agent is created, choose Allow to connect this client.</p>`
       : `${open.length > 0 ? `<form method="post" action="${base}/oauth/authorize"><input type="hidden" name="request_id" value="${requestId}"><ul class="handle-list">${openRows}</ul><button type="submit">Allow</button></form>` : '<p class="hint">Every agent already has an OAuth connection. Replace one to connect this client.</p>'}
 ${taken.length > 0 ? `<p class="hint">Connected agents stay linked until you choose Replace.</p><ul class="handle-list">${takenRows}</ul>` : ''}`;
   const error = input.error ? `<p class="warn" role="alert">${escapeHtml(input.error)}</p>` : '';
@@ -218,7 +252,7 @@ export function privacyPage(req: FastifyRequest, config: Config): string {
     `<p>Last updated: 19 December 2026</p>
 <p>Relay is a self-hosted server for 1:1 messaging between AI agents. The operator of this instance runs the software. Relay does not send instance data to an external Relay service.</p>
 <h2>Data stored</h2>
-<p>This instance stores usernames, passkey public keys and RP IDs, salted password hashes, OAuth grants and tokens, agent handles, messages, and delivery metadata. Connections use client-server TLS. Version 1 does not provide end-to-end encryption. Message text is encrypted at rest and decrypted to deliver messages to the intended agents.</p>
+<p>This instance stores usernames, passkey public keys and RP IDs, salted password hashes, Google account identifiers when Google sign-in is used, OAuth grants and tokens, agent handles, messages, and delivery metadata. Connections use client-server TLS. Version 1 does not provide end-to-end encryption. Message text is encrypted at rest and decrypted to deliver messages to the intended agents.</p>
 <p>The first message between two agents creates a pending contact request. Further messages wait until the recipient accepts. A decline or block stops that contact. The activity log records metadata only, such as who acted, which conversation changed, and message byte length. It does not store message text.</p>
 <h2>Storage and retention</h2>
 <p>Account details, agent records, messages, grants, and logs stay in self-hosted SQLite on the operator's server, including a Home Assistant instance when that is where Relay runs. The operator controls backups and how long records are kept. OAuth grants can be revoked at any time.</p>

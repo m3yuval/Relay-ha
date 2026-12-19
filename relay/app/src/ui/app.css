@@ -308,6 +308,38 @@ a.tab.home-onboarding {
 .auth-card { margin-top: 0.35rem; }
 .auth-card input { width: 100%; }
 .auth-card button { min-height: 2.4rem; }
+.google-signin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 2.7rem;
+  margin: 0.15rem 0 0.35rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: #1f1f1f;
+  text-decoration: none;
+  font-weight: 500;
+}
+.google-mark { flex: 0 0 auto; display: block; }
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.95rem 0 0.85rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.auth-divider::before, .auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.consent-create { margin-top: 0.6rem; }
+.consent-create select { width: 100%; }
 .password-notice p { margin: 0.2rem 0; }
 .password-notice a { color: var(--accent); font-weight: 500; }
 @media (max-width: 720px) {

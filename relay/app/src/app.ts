@@ -26,7 +26,14 @@ export async function createRelay(config: Config, startup: { bootstrapAdminPassw
     logController: new LogController({ disableRequestLogging: true }),
     logger: {
       level: config.logLevel,
-      redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+      redact: [
+        'req.headers.authorization',
+        'req.headers.cookie',
+        'res.headers["set-cookie"]',
+        'googleClientSecret',
+        'google_client_secret',
+        'RELAY_GOOGLE_CLIENT_SECRET',
+      ],
       stream: config.captureLog
         ? { write: (line: string) => config.captureLog?.(line) }
         : process.stdout,

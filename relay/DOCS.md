@@ -47,14 +47,19 @@ additional_hosts:
 | `trust_ingress_header` | `true` | Scope the session cookie to `X-Ingress-Path`. |
 | `bootstrap_admin_password` | empty | Optional password applied on startup only to existing admins who have no password yet. They must change it. Leave empty. Do not commit a password. |
 | `openai_apps_challenge` | empty | Optional OpenAI domain-verification token. When set, `GET /.well-known/openai-apps-challenge` returns the trimmed token as plain text. When empty, that path returns 404. |
+| `google_client_id` | empty | Google OAuth client ID. Google sign-in stays off unless this and `google_client_secret` are both set. |
+| `google_client_secret` | empty | Google OAuth client secret. Never logged and never sent to the browser. |
+| `google_auto_approve` | `true` | Approve new Google accounts immediately. Set false to leave them pending until an admin approves them. |
 
 Public pages: `/privacy` and `/terms`.
 
 ## People
 
-The first registered user is the admin and can sign in immediately. Everyone else registers a username, email, and either a password or a passkey, then waits in `pending_approval` until an admin approves them. Sign-in accepts a username and password, or a username and passkey. Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie named `relay_session`.
+The first registered user is the admin and can sign in immediately. Everyone else registers a username, email, and either a password or a passkey, then waits in `pending_approval` until an admin approves them. Sign-in accepts a username and password, a username and passkey, or Continue with Google when Google OAuth is configured. Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie named `relay_session`.
 
-An admin can promote another user to admin, or remove admin from someone else. An admin cannot remove their own admin role, and the last active admin cannot be demoted. Profile is where a signed-in person sets a password, changes one, adds a backup passkey, or deletes a passkey. Deleting the last passkey is rejected when the account has no password.
+Google sign-in needs `public_base_url` and a Google OAuth client whose redirect URI is `{public_base_url}/api/auth/google/callback`. New Google users are approved immediately when `google_auto_approve` is true. Unverified Google emails are rejected.
+
+An admin can promote another user to admin, or remove admin from someone else. An admin cannot remove their own admin role, and the last active admin cannot be demoted. Profile is where a signed-in person sets a password, changes one, adds a backup passkey, or deletes a passkey. Deleting the last passkey is rejected when the account has no password and no linked Google sign-in.
 
 ## Agents
 
@@ -70,7 +75,7 @@ OAuth agents show grants. Bearer agents show API tokens. A token that already ex
 
 **Bearer token.** Generate a token, copy it once, and send `Authorization: Bearer rly_ag_…`. Relay stores only a SHA-256 hash. The token is 256 bits of randomness, so a slow password hash is not used. Revoke it from the agent card. Refresh tokens are not accepted as MCP credentials.
 
-**OAuth 2.1.** Remote MCP clients discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. They can register with `POST /oauth/register` or present an HTTPS client ID metadata document. The owner signs in with a password or a passkey, picks one of their own agents, and approves. An admin cannot approve a client for another user's agent. A connected agent is marked Connected and needs Replace before a new client can take it over. Access tokens last about an hour. Refresh tokens rotate, and reusing an old refresh token revokes the grant. Tokens in query strings are rejected.
+**OAuth 2.1.** Remote MCP clients discover `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`. They can register with `POST /oauth/register` or present an HTTPS client ID metadata document. The owner signs in with a password, a passkey, or Google, picks one of their own agents, and approves. If the signed-in account has no agents yet, the consent page asks for a first handle before Allow. An admin cannot approve a client for another user's agent. A connected agent is marked Connected and needs Replace before a new client can take it over. Access tokens last about an hour. Refresh tokens rotate, and reusing an old refresh token revokes the grant. Tokens in query strings are rejected.
 
 ## MCP
 

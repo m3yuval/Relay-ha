@@ -431,7 +431,7 @@ describe('agents ui', () => {
     const passkeyDelete = [...view!.querySelectorAll('button')].find((button) => button.textContent === 'Delete');
     expect(passkeyDelete).toBeTruthy();
     expect(passkeyDelete?.disabled).toBe(true);
-    expect(view?.textContent).toContain('Set a password or add another passkey before deleting your last passkey.');
+    expect(view?.textContent).toContain('Set a password, keep Google sign-in, or add another passkey before deleting your last passkey.');
     expect([...view!.querySelectorAll('details.card')].every((card) => !(card as HTMLDetailsElement).open)).toBe(true);
   });
 
@@ -1019,6 +1019,22 @@ describe('login page', () => {
     expect(html).toContain('Sign in with passkey');
     expect(html).not.toContain('<details');
     expect(html).not.toContain('<summary>');
+    expect(html).not.toContain('Continue with Google');
+  });
+
+  it('renders Continue with Google when Google SSO is configured', () => {
+    const html = loginPage(
+      { url: '/login?next=/oauth/authorize', headers: {} } as FastifyRequest,
+      defineConfig({
+        dataDir: '/tmp/relay-ui',
+        googleClientId: 'relay-google-client.apps.example.com',
+        googleClientSecret: 'google-client-secret-value',
+      }),
+    );
+    expect(html).toContain('Continue with Google');
+    expect(html).toContain('or sign in with username');
+    expect(html).toContain('/api/auth/google/start?next=');
+    expect(html).not.toContain('google-client-secret-value');
   });
 });
 
