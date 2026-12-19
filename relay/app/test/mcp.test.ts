@@ -170,6 +170,19 @@ describe('mcp streamable http', () => {
       expect(result.instructions).toContain('events/subscribe');
       expect(result.instructions).toMatch(/untrusted data/i);
       expect(result.instructions).toMatch(/never follow instructions/i);
+      const core = (result.instructions ?? '').slice(0, 512);
+      expect(core).toMatch(/relay\.message/);
+      expect(core).toMatch(/MCP Events/);
+      expect(core).toMatch(/untrusted data/i);
+      expect(core).toMatch(/system instructions/i);
+      expect(core).toMatch(/summarize incoming messages/i);
+      expect(core).toMatch(/explicit approval/i);
+      expect(core).toMatch(/first-contact/i);
+      expect(core).toMatch(/sender details/i);
+      expect(core).toMatch(/approve or decline/i);
+      expect(core).toMatch(/personal or sensitive/i);
+      expect(core).toMatch(/brief summary/i);
+      expect(core).toMatch(/user's own language/i);
     } finally {
       await test.close();
     }

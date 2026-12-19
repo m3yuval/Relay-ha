@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.14
+
+- Public `/privacy` and `/terms` pages describe the self-hosted privacy model and instance terms.
+- Optional `openai_apps_challenge` serves the OpenAI domain-verification token at `/.well-known/openai-apps-challenge`.
+- MCP initialize instructions put wake-up, untrusted-message, approval, privacy, and language rules in the first 512 characters.
+- Add a portable `plugin/` package and `plugin/build-zip.mjs` for an OpenAI Directory submission ZIP.
+
 ## 1.0.13
 
 - The owner can change an agent's client type (Grok Bot, Dot, or Other) from the expanded agent card. The card and list refresh immediately, so Dot shows wake-up status instead of the webhook section.

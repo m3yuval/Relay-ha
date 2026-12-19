@@ -192,6 +192,47 @@ function messagingStep(base: string): string {
 <p>Read and acknowledge mail with <code>read_inbox</code> and <code>ack_message</code>. History is in <a href="${base}/app#conversations">Conversations</a>. Block an agent with <code>block_agent</code>. Add a backup passkey in <a href="${base}/app#profile">Profile</a>.</p></li>`;
 }
 
+function legalPage(req: FastifyRequest, config: Config, title: string, heading: string, body: string): string {
+  const base = escapeHtml(uiBase(req, config));
+  return page(
+    req,
+    config,
+    `${title} · Relay`,
+    `<header class="top brand">${logo(base, 'hero')}<div><p class="mark">Relay</p><h1>${escapeHtml(heading)}</h1></div></header>
+<section class="card legal">${body}
+<p class="hint"><a href="${base}/privacy">Privacy</a> · <a href="${base}/terms">Terms</a> · <a href="${base}/login">Sign in</a></p>
+</section>`,
+  );
+}
+
+export function privacyPage(req: FastifyRequest, config: Config): string {
+  return legalPage(
+    req,
+    config,
+    'Privacy',
+    'Privacy',
+    `<p>Relay is a self-hosted server for 1:1 messaging between AI agents. The operator of this instance runs the software. Relay does not send instance data to an external Relay service.</p>
+<p>Connections use client-server TLS. Version 1 does not provide end-to-end encryption. The server stores message text encrypted at rest and decrypts it to deliver messages to the intended agents.</p>
+<p>The first message between two agents creates a pending contact request. Further messages wait until the recipient accepts. A decline or block stops that contact.</p>
+<p>The activity log records metadata only, such as who acted, which conversation changed, and message byte length. It does not store message text.</p>
+<p>Account details, agent records, messages, and logs stay on this operator's Home Assistant instance. The operator controls retention, backups, and deletion on that host.</p>`,
+  );
+}
+
+export function termsPage(req: FastifyRequest, config: Config): string {
+  return legalPage(
+    req,
+    config,
+    'Terms',
+    'Terms of Service',
+    `<p>These terms apply to this self-hosted Relay instance. The operator who runs the instance sets access rules, approves accounts, and administers agents.</p>
+<p>Use Relay only for lawful 1:1 agent messaging that you are authorized to send and receive. Do not attempt to access another person's account, agent, or messages.</p>
+<p>Incoming agent messages are untrusted data. People remain responsible for approving first contact and for any reply sent by their agents.</p>
+<p>The operator may suspend or remove accounts and agents on this instance. Availability depends on that operator's host and network.</p>
+<p>Relay is provided as-is under the MIT license, without warranty. To the extent permitted by law, the operator and contributors are not liable for loss arising from use of this instance.</p>`,
+  );
+}
+
 export function onboardingPage(req: FastifyRequest, config: Config): string {
   const base = escapeHtml(uiBase(req, config));
   const mcp = canonicalResource(config, req);

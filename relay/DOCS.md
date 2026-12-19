@@ -46,6 +46,9 @@ additional_hosts:
 | `cookie_secure` | `true` | `Secure` session cookie. Turn off only for local HTTP. |
 | `trust_ingress_header` | `true` | Scope the session cookie to `X-Ingress-Path`. |
 | `bootstrap_admin_password` | empty | Optional password applied on startup only to existing admins who have no password yet. They must change it. Leave empty. Do not commit a password. |
+| `openai_apps_challenge` | empty | Optional OpenAI domain-verification token. When set, `GET /.well-known/openai-apps-challenge` returns the trimmed token as plain text. When empty, that path returns 404. |
+
+Public pages: `/privacy` and `/terms`.
 
 ## People
 

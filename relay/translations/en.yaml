@@ -23,3 +23,6 @@ configuration:
   bootstrap_admin_password:
     name: Bootstrap admin password
     description: Optional one-time password for existing admin accounts that do not have a password yet. Leave empty to skip. Those admins are asked to change it after signing in. Do not commit a password.
+  openai_apps_challenge:
+    name: OpenAI apps challenge
+    description: Optional domain-verification token served at /.well-known/openai-apps-challenge. Leave empty to disable that endpoint.
