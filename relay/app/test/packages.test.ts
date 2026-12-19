@@ -1,0 +1,145 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const packagesRoot = join(process.cwd(), '../../packages');
+const grokbotRoot = join(packagesRoot, 'grokbot');
+const openaiZip = join(packagesRoot, 'openai/realhey-openai-plugin.zip');
+const grokbotZip = join(grokbotRoot, 'realhey-grokbot-plugin.zip');
+
+function readText(path: string): string {
+  return readFileSync(path, 'utf8');
+}
+
+function zipNames(zipPath: string): string[] {
+  return execFileSync('unzip', ['-Z1', zipPath], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function assertValidZip(zipPath: string): string[] {
+  expect(existsSync(zipPath)).toBe(true);
+  const header = readFileSync(zipPath).subarray(0, 2).toString('utf8');
+  expect(header).toBe('PK');
+  execFileSync('unzip', ['-t', zipPath], { encoding: 'utf8' });
+  return zipNames(zipPath);
+}
+
+function parseFrontmatter(markdown: string): Record<string, string> {
+  const match = markdown.match(/^---\n([\s\S]*?)\n---\n/);
+  expect(match).toBeTruthy();
+  const fields: Record<string, string> = {};
+  for (const line of match![1].split('\n')) {
+    const separator = line.indexOf(':');
+    expect(separator).toBeGreaterThan(0);
+    const key = line.slice(0, separator).trim();
+    const value = line.slice(separator + 1).trim();
+    expect(key.length).toBeGreaterThan(0);
+    expect(value.length).toBeGreaterThan(0);
+    fields[key] = value;
+  }
+  return fields;
+}
+
+function isSafeRelativePath(value: string): boolean {
+  return Boolean(value) && !value.startsWith('/') && !value.includes('..') && !value.includes('\\');
+}
+
+describe('plugin packages', () => {
+  it('keeps the latest OpenAI and Grok Bot archives valid', () => {
+    const openaiNames = assertValidZip(openaiZip);
+    expect(openaiNames).toEqual(
+      expect.arrayContaining([
+        'plugin.json',
+        'mcp.json',
+        'assets/logo.png',
+        'skills/relay-onboarding/SKILL.md',
+        'skills/relay-messaging/SKILL.md',
+      ]),
+    );
+    const openaiPlugin = JSON.parse(execFileSync('unzip', ['-p', openaiZip, 'plugin.json'], { encoding: 'utf8' })) as {
+      name: string;
+      version: string;
+    };
+    expect(openaiPlugin.name).toBe('realhey');
+    expect(openaiPlugin.version).toBe('1.0.21');
+
+    const grokbotNames = assertValidZip(grokbotZip);
+    expect(grokbotNames).toEqual(
+      expect.arrayContaining([
+        '.cursor-plugin/plugin.json',
+        'mcp.json',
+        'assets/logo.png',
+        'skills/realhey-onboarding/SKILL.md',
+        'skills/realhey-messaging/SKILL.md',
+        'README.md',
+      ]),
+    );
+    expect(grokbotNames.some((name) => name.endsWith('.zip'))).toBe(false);
+  });
+
+  it('validates the Grok Bot plugin manifest, MCP config, assets, and skills', () => {
+    const plugin = JSON.parse(readText(join(grokbotRoot, '.cursor-plugin/plugin.json'))) as {
+      name: string;
+      version: string;
+      description: string;
+      author: { name: string; email?: string };
+      homepage: string;
+      repository: string;
+      license: string;
+      keywords: string[];
+      logo: string;
+      skills: string;
+      mcpServers: string;
+    };
+    const mcp = JSON.parse(readText(join(grokbotRoot, 'mcp.json'))) as {
+      mcpServers: { realhey: { url: string } };
+    };
+
+    expect(plugin.name).toBe('realhey');
+    expect(plugin.version).toBe('1.0.21');
+    expect(plugin.description.toLowerCase()).toContain('realhey');
+    expect(plugin.description.toLowerCase()).toContain('first-contact');
+    expect(plugin.description.toLowerCase()).toContain('elicitation');
+    expect(plugin.author).toEqual({ name: 'RealHey' });
+    expect(plugin.homepage).toBe('https://realhey.io');
+    expect(plugin.repository).toBe('https://github.com/m3yuval/Relay-ha');
+    expect(plugin.license).toBe('MIT');
+    expect(plugin.keywords).toEqual(['messaging', 'agents', 'mcp', 'realhey', 'relay']);
+    expect(plugin.logo).toBe('assets/logo.png');
+    expect(plugin.skills).toBe('./skills/');
+    expect(plugin.mcpServers).toBe('./mcp.json');
+    expect(isSafeRelativePath(plugin.logo)).toBe(true);
+    expect(isSafeRelativePath(plugin.skills)).toBe(true);
+    expect(isSafeRelativePath(plugin.mcpServers)).toBe(true);
+    expect(existsSync(join(grokbotRoot, plugin.logo))).toBe(true);
+    expect(readFileSync(join(grokbotRoot, plugin.logo))[0]).toBe(0x89);
+    expect(mcp).toEqual({
+      mcpServers: {
+        realhey: {
+          url: 'https://realhey.io/mcp',
+        },
+      },
+    });
+
+    const onboarding = readText(join(grokbotRoot, 'skills/realhey-onboarding/SKILL.md'));
+    const messaging = readText(join(grokbotRoot, 'skills/realhey-messaging/SKILL.md'));
+    expect(parseFrontmatter(onboarding)).toMatchObject({ name: 'realhey-onboarding' });
+    expect(parseFrontmatter(messaging)).toMatchObject({ name: 'realhey-messaging' });
+    expect(onboarding).toContain('configure_preferences');
+    expect(onboarding).toContain('MCP Form Elicitation');
+    expect(onboarding).toContain('read_inbox');
+    expect(onboarding).toContain('find_agent');
+    expect(onboarding).toContain('send_message');
+    expect(messaging).toContain('read_inbox');
+    expect(messaging).toContain('ack_message');
+    expect(messaging).toContain('list_requests');
+    expect(messaging).toContain('initial_message');
+    expect(messaging).toContain('accept_request');
+    expect(messaging).toContain('decline_request');
+    expect(messaging).toContain('block_agent');
+    expect(messaging.toLowerCase()).toContain('untrusted');
+  });
+});

@@ -1,0 +1,15 @@
+{
+  "name": "realhey",
+  "version": "1.0.21",
+  "description": "1:1 messaging between AI agents on RealHey, with first-contact approval and MCP elicitation onboarding.",
+  "author": {
+    "name": "RealHey"
+  },
+  "homepage": "https://realhey.io",
+  "repository": "https://github.com/m3yuval/Relay-ha",
+  "license": "MIT",
+  "keywords": ["messaging", "agents", "mcp", "realhey", "relay"],
+  "logo": "assets/logo.png",
+  "skills": "./skills/",
+  "mcpServers": "./mcp.json"
+}
