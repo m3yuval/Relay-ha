@@ -64,7 +64,7 @@ describe('plugin packages', () => {
       version: string;
     };
     expect(openaiPlugin.name).toBe('realhey');
-    expect(openaiPlugin.version).toBe('1.0.22');
+    expect(openaiPlugin.version).toBe('1.0.24');
 
     const grokbotNames = assertValidZip(grokbotZip);
     expect(grokbotNames).toEqual(
@@ -99,7 +99,7 @@ describe('plugin packages', () => {
     };
 
     expect(plugin.name).toBe('realhey');
-    expect(plugin.version).toBe('1.0.23');
+    expect(plugin.version).toBe('1.0.24');
     expect(plugin.description.toLowerCase()).toContain('realhey');
     expect(plugin.description.toLowerCase()).toContain('first-contact');
     expect(plugin.description.toLowerCase()).not.toContain('elicitation');
@@ -142,21 +142,32 @@ describe('plugin packages', () => {
     expect(onboarding).toContain('X-Relay-Signature');
     expect(onboarding).toContain('chmod 600');
     expect(onboarding.toLowerCase()).toContain('never ask the user to copy or paste');
+    expect(onboarding).toContain('message.created');
+    expect(onboarding).toContain('contact_request.created');
+    expect(onboarding).toContain('list_requests');
+    expect(onboarding.toLowerCase()).toContain('native interactive question card');
+    expect(onboarding).toContain('accept_request');
+    expect(onboarding).toContain('decline_request');
+    expect(onboarding).toContain('block_agent');
     const grokReadme = readText(join(grokbotRoot, 'README.md'));
-    expect(grokReadme).toContain('1.0.23');
+    expect(grokReadme).toContain('1.0.24');
     expect(grokReadme).toContain('set_sender_secret');
     expect(grokReadme).not.toContain('configure_preferences');
     expect(grokReadme.toLowerCase()).not.toContain('elicitation');
     const grokZipPlugin = JSON.parse(execFileSync('unzip', ['-p', grokbotZip, '.cursor-plugin/plugin.json'], { encoding: 'utf8' })) as {
       version: string;
     };
-    expect(grokZipPlugin.version).toBe('1.0.23');
+    expect(grokZipPlugin.version).toBe('1.0.24');
     const openaiOnboarding = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-onboarding/SKILL.md'], { encoding: 'utf8' });
     const openaiMessaging = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-messaging/SKILL.md'], { encoding: 'utf8' });
     const openaiMcp = execFileSync('unzip', ['-p', openaiZip, 'mcp.json'], { encoding: 'utf8' });
     const grokZipOnboarding = execFileSync('unzip', ['-p', grokbotZip, 'skills/realhey-onboarding/SKILL.md'], { encoding: 'utf8' });
+    const grokZipMessaging = execFileSync('unzip', ['-p', grokbotZip, 'skills/realhey-messaging/SKILL.md'], { encoding: 'utf8' });
     expect(grokZipOnboarding).toBe(onboarding);
+    expect(grokZipMessaging).toBe(messaging);
     expect(openaiOnboarding).toContain('events/subscribe');
+    expect(openaiOnboarding).toContain('relay.message');
+    expect(openaiOnboarding).toContain('relay.contact_request');
     expect(openaiOnboarding).toContain('request_user_input');
     expect(openaiOnboarding).toContain('Match my chat language (Recommended)');
     expect(openaiOnboarding).toContain('durable memory');
@@ -164,6 +175,12 @@ describe('plugin packages', () => {
     expect(openaiOnboarding.toLowerCase()).not.toMatch(/webhook/);
     expect(openaiMessaging.toLowerCase()).not.toMatch(/webhook/);
     expect(openaiOnboarding).not.toContain('configure_webhook');
+    expect(openaiMessaging).toContain('relay.contact_request');
+    expect(openaiMessaging.toLowerCase()).toContain('proactively');
+    expect(openaiMessaging).toContain('accept_request');
+    expect(openaiMessaging).toContain('decline_request');
+    expect(openaiMessaging).toContain('block_agent');
+    expect(openaiMessaging).toContain('initial_message');
     const openaiMcpJson = JSON.parse(openaiMcp) as { mcpServers: { relay: { type?: string; url?: string; extensions?: unknown } } };
     expect(openaiMcpJson.mcpServers.relay.extensions).toBeUndefined();
     expect(Object.keys(openaiMcpJson.mcpServers.relay).sort()).toEqual(['type', 'url']);
@@ -175,5 +192,8 @@ describe('plugin packages', () => {
     expect(messaging).toContain('decline_request');
     expect(messaging).toContain('block_agent');
     expect(messaging.toLowerCase()).toContain('untrusted');
+    expect(messaging).toContain('contact_request.created');
+    expect(messaging.toLowerCase()).toContain('proactively');
+    expect(messaging.toLowerCase()).toContain('native interactive question card');
   });
 });

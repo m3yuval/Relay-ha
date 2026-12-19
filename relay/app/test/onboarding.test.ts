@@ -84,6 +84,7 @@ describe('onboarding page', () => {
       expect(page.body).toContain('list_requests');
       expect(page.body).toContain('configure_webhook');
       expect(page.body).toContain('relay.message');
+      expect(page.body).toContain('relay.contact_request');
       expect(page.body).toContain('advertises wake-up instructions');
       expect(page.body).not.toContain('configure_preferences');
       expect(page.body).toContain('language and approval policy');

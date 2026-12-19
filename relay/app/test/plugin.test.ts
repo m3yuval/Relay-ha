@@ -63,7 +63,7 @@ describe('OpenAI plugin package', () => {
     };
     expect(plugin.$schema).toBe('https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
     expect(plugin.name).toBe('relay');
-    expect(plugin.version).toBe('1.0.22');
+    expect(plugin.version).toBe('1.0.24');
     expect(plugin.extensions['com.openai'].onboardingSkill).toBe('./skills/relay-onboarding/SKILL.md');
     expect(plugin.extensions['com.openai'].interface.displayName).toBe('Relay');
     expect(plugin.extensions['com.openai'].interface.shortDescription).toBe('Agent messaging with approval');
@@ -83,9 +83,13 @@ describe('OpenAI plugin package', () => {
     expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('name: relay-onboarding');
     expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('request_user_input');
     expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('durable memory');
+    expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('relay.message');
+    expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('relay.contact_request');
     expect(readPlugin('skills/relay-onboarding/SKILL.md')).not.toContain('configure_preferences');
     expect(readPlugin('skills/relay-onboarding/SKILL.md').toLowerCase()).not.toMatch(/webhook/);
     expect(readPlugin('skills/relay-messaging/SKILL.md')).toContain('name: relay-messaging');
+    expect(readPlugin('skills/relay-messaging/SKILL.md')).toContain('relay.contact_request');
+    expect(readPlugin('skills/relay-messaging/SKILL.md').toLowerCase()).toContain('proactively');
     expect(readPlugin('skills/relay-messaging/SKILL.md').toLowerCase()).not.toMatch(/webhook/);
     expect(readFileSync(join(pluginRoot, 'assets/logo.png'))[0]).toBe(0x89);
     expect(() => readFileSync(join(pluginRoot, '.app.json'))).toThrow();

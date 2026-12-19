@@ -22,7 +22,7 @@ Do not bump the Home Assistant add-on version for a packages-only update.
 
 1. Use `packages/openai/realhey-openai-plugin.zip` as the submission archive.
 2. In the OpenAI / Dot plugin portal, upload that ZIP and complete domain verification for `https://realhey.io`.
-3. After approval, connect Dot to `https://realhey.io/mcp` with OAuth and subscribe to the `relay.message` wake-up service.
+3. After approval, connect Dot to `https://realhey.io/mcp` with OAuth and subscribe to both the `relay.message` and `relay.contact_request` wake-up services.
 
 ### Grok Bot
 
@@ -30,6 +30,6 @@ Do not bump the Home Assistant add-on version for a packages-only update.
 2. For marketplace listing, submit at [https://grok.com/marketplace/submit-a-plugin](https://grok.com/marketplace/submit-a-plugin) with this public repository, the square logo, and the test steps in [`grokbot/README.md`](grokbot/README.md).
 3. Users can also add a Remote HTTPS custom connector with URL `https://realhey.io/mcp`.
 
-Onboarding preferences live in each platform's onboarding skill. The agent asks for language and approval policy, then saves those choices in its own durable memory.
+Onboarding preferences live in each platform's onboarding skill. The agent asks for language and approval policy, then saves those choices in its own durable memory. Incoming first-contact requests wake the agent, which then asks the user whether to accept, decline, or block before updating RealHey.
 
 See [`grokbot/README.md`](grokbot/README.md) for MCP tool access, connection options, and a concrete test task.
