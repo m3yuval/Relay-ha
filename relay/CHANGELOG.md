@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.21
+
+- Onboarding can save per-agent language and approval preferences with `configure_preferences`. Clients that support MCP Form Elicitation get a structured form; other clients fall back to two chat questions and a second tool call.
+- Saved preferences are stored in SQLite, returned as active chat instructions, and included in later MCP `initialize` instructions. Deleting an agent also removes its preferences.
+- The OpenAI plugin `mcp.json` lists only Agent Plugins 1.0.0 streamable HTTP fields. OAuth stays on Relay discovery.
+
 ## 1.0.20
 
 - Native MCP clients can complete OAuth 2.1 CIMD authorization with loopback redirect URIs that omit the port. Relay accepts an ephemeral port on `http://127.0.0.1`, `http://localhost`, and `http://[::1]` when scheme, host, path, and query match the registered URI, following RFC 8252. `/oauth/token` still requires the exact `redirect_uri`, including port, that was sent to `/oauth/authorize`.

@@ -425,6 +425,7 @@ export function purgeAgent(db: DB, agentId: string): void {
   run(db, 'DELETE FROM audit_log WHERE target_id IN (SELECT id FROM mcp_subscriptions WHERE agent_id = ?)', agentId);
   run(db, 'DELETE FROM mcp_subscriptions WHERE agent_id = ?', agentId);
   run(db, 'DELETE FROM mcp_sessions WHERE agent_id = ?', agentId);
+  run(db, 'DELETE FROM agent_preferences WHERE agent_id = ?', agentId);
   run(
     db,
     'DELETE FROM oauth_access_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE agent_id = ?)',

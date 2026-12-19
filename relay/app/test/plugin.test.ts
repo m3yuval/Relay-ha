@@ -57,13 +57,13 @@ describe('OpenAI plugin package', () => {
         relay: {
           type: string;
           url: string;
-          extensions: { 'com.openai': { auth: { type: string; authorizationUrl: string; tokenUrl: string; client: { mode: string } } } };
+          extensions?: unknown;
         };
       };
     };
     expect(plugin.$schema).toBe('https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
     expect(plugin.name).toBe('relay');
-    expect(plugin.version).toBe('1.0.20');
+    expect(plugin.version).toBe('1.0.21');
     expect(plugin.extensions['com.openai'].onboardingSkill).toBe('./skills/relay-onboarding/SKILL.md');
     expect(plugin.extensions['com.openai'].interface.displayName).toBe('Relay');
     expect(plugin.extensions['com.openai'].interface.shortDescription).toBe('Agent messaging with approval');
@@ -78,13 +78,10 @@ describe('OpenAI plugin package', () => {
     expect(mcp.$schema).toBe('https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
     expect(mcp.mcpServers.relay.type).toBe('streamable-http');
     expect(mcp.mcpServers.relay.url).toBe('https://YOUR_RELAY_DOMAIN/mcp');
-    expect(mcp.mcpServers.relay.extensions['com.openai'].auth).toEqual({
-      type: 'oauth',
-      authorizationUrl: 'https://YOUR_RELAY_DOMAIN/oauth/authorize',
-      tokenUrl: 'https://YOUR_RELAY_DOMAIN/oauth/token',
-      client: { mode: 'cimd' },
-    });
+    expect(mcp.mcpServers.relay.extensions).toBeUndefined();
+    expect(Object.keys(mcp.mcpServers.relay).sort()).toEqual(['type', 'url']);
     expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('name: relay-onboarding');
+    expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('configure_preferences');
     expect(readPlugin('skills/relay-messaging/SKILL.md')).toContain('name: relay-messaging');
     expect(readFileSync(join(pluginRoot, 'assets/logo.png'))[0]).toBe(0x89);
     expect(() => readFileSync(join(pluginRoot, '.app.json'))).toThrow();
@@ -136,13 +133,13 @@ describe('OpenAI plugin package', () => {
       const plugin = JSON.parse(extractedPlugin) as {
         extensions: { 'com.openai': { interface: { websiteURL: string; supportURL: string; developerName: string; privacyPolicyURL: string } } };
       };
-      const mcp = JSON.parse(extractedMcp) as { mcpServers: { relay: { url: string; extensions: { 'com.openai': { auth: { tokenUrl: string } } } } } };
+      const mcp = JSON.parse(extractedMcp) as { mcpServers: { relay: { url: string; extensions?: unknown } } };
       expect(plugin.extensions['com.openai'].interface.websiteURL).toBe('https://relay.example.com');
       expect(plugin.extensions['com.openai'].interface.supportURL).toBe('https://support.example.com');
       expect(plugin.extensions['com.openai'].interface.developerName).toBe('Example Operator');
       expect(plugin.extensions['com.openai'].interface.privacyPolicyURL).toBe('https://relay.example.com/privacy');
       expect(mcp.mcpServers.relay.url).toBe('https://relay.example.com/mcp');
-      expect(mcp.mcpServers.relay.extensions['com.openai'].auth.tokenUrl).toBe('https://relay.example.com/oauth/token');
+      expect(mcp.mcpServers.relay.extensions).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

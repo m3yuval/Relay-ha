@@ -57,6 +57,7 @@ describe('mcp streamable http', () => {
         'decline_request',
         'block_agent',
         'ack_message',
+        'configure_preferences',
       ]);
       expect(tools.every((item) => typeof item.title === 'string' && item.title.length > 0 && item.annotations)).toBe(true);
       expect(tools.find((item) => item.name === 'find_agent')?.annotations).toEqual({
