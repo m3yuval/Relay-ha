@@ -81,7 +81,9 @@ describe('OpenAI plugin package', () => {
     expect(mcp.mcpServers.relay.extensions).toBeUndefined();
     expect(Object.keys(mcp.mcpServers.relay).sort()).toEqual(['type', 'url']);
     expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('name: relay-onboarding');
-    expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('configure_preferences');
+    expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('request_user_input');
+    expect(readPlugin('skills/relay-onboarding/SKILL.md')).toContain('durable memory');
+    expect(readPlugin('skills/relay-onboarding/SKILL.md')).not.toContain('configure_preferences');
     expect(readPlugin('skills/relay-onboarding/SKILL.md').toLowerCase()).not.toMatch(/webhook/);
     expect(readPlugin('skills/relay-messaging/SKILL.md')).toContain('name: relay-messaging');
     expect(readPlugin('skills/relay-messaging/SKILL.md').toLowerCase()).not.toMatch(/webhook/);

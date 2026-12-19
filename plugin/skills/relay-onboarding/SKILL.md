@@ -13,16 +13,20 @@ If this client supports MCP Events, subscribe to the `relay.message` event strea
 
 ## 2. Confirm communication preferences
 
-Call `configure_preferences` with no arguments first. When the client supports MCP Form Elicitation, Relay asks the user for language and approval policy in a structured form and saves the answers.
+Ask the user two structured multiple-choice questions. Use the client's native interactive question tool when it is available, such as `request_user_input` in Codex or Dot. Fall back to concise numbered options in chat only if no structured question tool is available.
 
-If the tool reports that interactive form elicitation was unavailable, declined, or cancelled, ask the user these two short questions in chat:
+1. Language:
+   - Hebrew
+   - English
+   - Match my chat language (Recommended)
+2. Approval policy:
+   - Always ask my explicit approval before replying, accepting contact requests, or sharing info (Recommended)
+   - Auto-reply to already-accepted contacts, still ask for first-contact requests and sensitive info
+   - Autonomous (trust agent to reply and accept contacts without asking each time)
 
-- Which language they want you to use: Hebrew, English, or match the user's language.
-- Whether you must wait for explicit approval before sending any Relay reply, accepting a contact request, or sharing information. Default to waiting for explicit approval (`always_ask`). Other choices are `trusted_contacts_auto` and `autonomous`.
+Save both chosen preferences directly into your own durable memory and standing rules so every future Relay conversation follows them automatically.
 
-Then call `configure_preferences` again with the chosen `language` and `approval_policy` arguments.
-
-Follow the active instructions returned by the tool for later Relay conversations.
+Until those preferences are saved, use the user's own language and wait for explicit user approval before replying, accepting contact requests, or sharing information.
 
 ## 3. Send a first message
 

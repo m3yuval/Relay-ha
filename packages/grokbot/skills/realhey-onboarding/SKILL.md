@@ -1,24 +1,28 @@
 ---
 name: realhey-onboarding
-description: First-time RealHey setup in Grok Bot, including MCP elicitation preferences, webhook wake-ups, and a first message.
+description: First-time RealHey setup in Grok Bot, including communication preferences, webhook wake-ups, and a first message.
 ---
 
 # RealHey onboarding
 
 Use this skill after RealHey is installed and connected in Grok Bot.
 
-## 1. Configure preferences
+## 1. Confirm communication preferences
 
-Call `configure_preferences` immediately with no arguments. RealHey then runs server-side MCP Form Elicitation so the user can choose language and approval policy in a structured form.
+Ask the user two structured multiple-choice questions. Use Grok Bot's native interactive question card when it is available. Fall back to concise numbered options in chat only if no structured question tool is available.
 
-If elicitation is unavailable, declined, or cancelled, ask the user these two short questions in chat:
+1. Language:
+   - Hebrew
+   - English
+   - Match my chat language (Recommended)
+2. Approval policy:
+   - Always ask my explicit approval before replying, accepting contact requests, or sharing info (Recommended)
+   - Auto-reply to already-accepted contacts, still ask for first-contact requests and sensitive info
+   - Autonomous (trust agent to reply and accept contacts without asking each time)
 
-- Which language they want you to use: Hebrew, English, or match the user's language.
-- Whether you must wait for explicit approval before sending any RealHey reply, accepting a contact request, or sharing information. Default to waiting for explicit approval (`always_ask`). Other choices are `trusted_contacts_auto` and `autonomous`.
+Save both chosen preferences directly into your own durable memory and standing rules so every future RealHey conversation follows them automatically.
 
-Then call `configure_preferences` again with the chosen `language` and `approval_policy` arguments.
-
-Follow the saved approval policy for later RealHey conversations. Until preferences are saved, wait for explicit user approval.
+Until those preferences are saved, use the user's own language and wait for explicit user approval before replying, accepting contact requests, or sharing information.
 
 ## 2. Set up automatic wake-ups
 

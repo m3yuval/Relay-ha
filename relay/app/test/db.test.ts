@@ -264,4 +264,24 @@ describe('agent preferences migration', () => {
     expect(sessionColumns).toContain('capabilities_json');
     db.close();
   });
+
+  it('keeps an existing v1.0.21 agent_preferences table and its rows', () => {
+    const db = tempDb();
+    migrate(db);
+    db.exec(`
+      INSERT INTO users (id, handle, email, display_name, role, status, created_at, updated_at)
+      VALUES ('usr_pref', 'pref-owner', 'pref-owner@example.com', 'Pref Owner', 'user', 'active', 1, 1);
+      INSERT INTO agents (id, owner_user_id, handle, display_name, discoverable, status, created_at, updated_at)
+      VALUES ('agt_pref', 'usr_pref', 'pref-bot', 'Pref Bot', 1, 'active', 1, 1);
+    `);
+    db.prepare(
+      'INSERT INTO agent_preferences (agent_id, preferred_language, approval_policy, preferences_configured_at) VALUES (?, ?, ?, ?)',
+    ).run('agt_pref', 'English', 'always_ask', 1);
+    migrate(db);
+    expect(get(db, 'SELECT preferred_language, approval_policy FROM agent_preferences WHERE agent_id = ?', 'agt_pref')).toMatchObject({
+      preferred_language: 'English',
+      approval_policy: 'always_ask',
+    });
+    db.close();
+  });
 });
