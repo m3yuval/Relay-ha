@@ -1,7 +1,11 @@
 import { createHash, createSign, generateKeyPairSync } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SoftwareAuthenticator } from './authenticator.js';
-import { api, createTestApp, json, registerAccount, sessionCookie } from './helpers.js';
+import { api, createTestApp, json, loginAccount, openDb, registerAccount, sessionCookie } from './helpers.js';
+
+const PASSWORD = 'test-password-1';
 
 const CLIENT_ID = 'relay-google-client.apps.example.com';
 const CLIENT_SECRET = 'google-client-secret-value';
@@ -104,6 +108,52 @@ function parseStart(location: string) {
 
 async function finishGoogle(app: Parameters<typeof api>[0], state: string, code = 'google-auth-code') {
   return api(app, { url: `/api/auth/google/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}` });
+}
+
+async function completeGoogle(app: Parameters<typeof api>[0], google: ReturnType<typeof googleApp>, next?: string) {
+  const started = await startGoogle(app, next);
+  const parsed = parseStart(String(started.headers.location));
+  google.setNonce(parsed.nonce);
+  return finishGoogle(app, parsed.state);
+}
+
+async function registerPassword(
+  app: Parameters<typeof api>[0],
+  profile: { handle: string; email: string; display_name: string },
+  password = PASSWORD,
+) {
+  const response = await api(app, { method: 'POST', url: '/api/auth/register/password', body: { ...profile, password } });
+  return { response, body: json(response), cookie: sessionCookie(response) };
+}
+
+async function loginPassword(app: Parameters<typeof api>[0], account: string, password = PASSWORD) {
+  const response = await api(app, { method: 'POST', url: '/api/auth/login/password', body: { account, password } });
+  return { response, cookie: sessionCookie(response), body: json(response) };
+}
+
+function userRow(dataDir: string, email: string) {
+  const db = openDb(dataDir);
+  try {
+    return db.prepare('SELECT id, handle, email, display_name, role, status, password_hash, google_sub, google_email FROM users WHERE email = ? COLLATE NOCASE').get(email) as
+      | {
+          id: string;
+          handle: string;
+          email: string;
+          display_name: string;
+          role: string;
+          status: string;
+          password_hash: string | null;
+          google_sub: string | null;
+          google_email: string | null;
+        }
+      | undefined;
+  } finally {
+    db.close();
+  }
+}
+
+function writeDb(dataDir: string) {
+  return new DatabaseSync(join(dataDir, 'relay.sqlite'));
 }
 
 describe('google sso', () => {
@@ -340,6 +390,223 @@ describe('google sso', () => {
       expect(removed.statusCode).toBe(200);
       const after = json<{ passkeys: unknown[] }>(await api(test.app, { url: '/api/auth/passkeys', cookie }));
       expect(after.passkeys).toEqual([]);
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('links Google SSO onto an existing password user with the same verified email', async () => {
+    const google = googleApp({
+      claims: { sub: 'google-sub-alice', email: 'alice@example.com', name: 'Alice Google' },
+    });
+    const test = await createTestApp(google.config);
+    try {
+      const alice = await registerPassword(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice Local' });
+      expect(alice.cookie).toBeTruthy();
+      const createdAgent = await api(test.app, {
+        method: 'POST',
+        url: '/api/agents',
+        cookie: alice.cookie,
+        body: { handle: 'alice-bot', display_name: 'Alice Bot', discoverable: true },
+      });
+      expect(createdAgent.statusCode).toBe(200);
+      const before = userRow(test.dataDir, 'alice@example.com');
+      expect(before?.role).toBe('admin');
+      expect(before?.password_hash).toBeTruthy();
+
+      const next = '/oauth/authorize?response_type=code&client_id=example';
+      const linked = await completeGoogle(test.app, google, next);
+      expect(linked.statusCode).toBe(302);
+      expect(linked.headers.location).toBe(next);
+      const cookie = sessionCookie(linked);
+      expect(cookie).toBeTruthy();
+      const me = json<{ user: { id: string; handle: string; email: string; display_name: string; role: string; hasPassword: boolean; hasGoogle: boolean; googleEmail: string } }>(
+        await api(test.app, { url: '/api/auth/me', cookie }),
+      );
+      expect(me.user).toMatchObject({
+        id: before?.id,
+        handle: 'alice',
+        email: 'alice@example.com',
+        display_name: 'Alice Local',
+        role: 'admin',
+        hasPassword: true,
+        hasGoogle: true,
+        googleEmail: 'alice@example.com',
+      });
+      const after = userRow(test.dataDir, 'alice@example.com');
+      expect(after?.id).toBe(before?.id);
+      expect(after?.password_hash).toBe(before?.password_hash);
+      expect(after?.google_sub).toBe('google-sub-alice');
+      const agents = json<{ agents: { handle: string }[] }>(await api(test.app, { url: '/api/agents', cookie }));
+      expect(agents.agents.map((agent) => agent.handle)).toContain('@alice-bot');
+
+      const passwordAgain = await loginPassword(test.app, 'alice');
+      expect(passwordAgain.response.statusCode).toBe(200);
+      const googleAgain = await completeGoogle(test.app, google);
+      expect(sessionCookie(googleAgain)).toBeTruthy();
+      const againMe = json<{ user: { id: string } }>(await api(test.app, { url: '/api/me', cookie: sessionCookie(googleAgain) }));
+      expect(againMe.user.id).toBe(before?.id);
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('links Google SSO onto an existing passkey user and keeps passkey sign-in', async () => {
+    const google = googleApp({
+      claims: { sub: 'google-sub-erin', email: 'erin@example.com', name: 'Erin Google' },
+    });
+    const test = await createTestApp(google.config);
+    try {
+      const erin = await registerAccount(test.app, { handle: 'erin', email: 'erin@example.com', display_name: 'Erin Local' });
+      expect(erin.cookie).toBeTruthy();
+      const linked = await completeGoogle(test.app, google);
+      expect(sessionCookie(linked)).toBeTruthy();
+      const me = json<{ user: { handle: string; hasGoogle: boolean; hasPassword: boolean } }>(
+        await api(test.app, { url: '/api/auth/me', cookie: sessionCookie(linked) }),
+      );
+      expect(me.user).toMatchObject({ handle: 'erin', hasGoogle: true, hasPassword: false });
+      const passkey = await loginAccount(test.app, 'erin', erin.authenticator);
+      expect(passkey.response.statusCode).toBe(200);
+      expect(passkey.cookie).toBeTruthy();
+
+      const listed = json<{ passkeys: { id: string }[] }>(await api(test.app, { url: '/api/auth/passkeys', cookie: passkey.cookie }));
+      expect(listed.passkeys).toHaveLength(1);
+      const removed = await test.app.inject({
+        method: 'DELETE',
+        url: `/api/auth/passkeys/${listed.passkeys[0]?.id}`,
+        headers: { host: 'localhost', origin: 'http://localhost', 'x-relay-request': '1' },
+        cookies: { relay_session: passkey.cookie! },
+      });
+      expect(removed.statusCode).toBe(200);
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('matches an existing email case-insensitively when linking Google SSO', async () => {
+    const google = googleApp({
+      claims: { sub: 'google-sub-casey', email: 'Casey@Example.COM', name: 'Casey Google' },
+    });
+    const test = await createTestApp(google.config);
+    try {
+      const casey = await registerPassword(test.app, { handle: 'casey', email: 'casey@example.com', display_name: 'Casey Local' });
+      const db = writeDb(test.dataDir);
+      db.prepare('UPDATE users SET email = ? WHERE handle = ?').run('Casey@Example.COM', 'casey');
+      db.close();
+      const linked = await completeGoogle(test.app, google);
+      expect(sessionCookie(linked)).toBeTruthy();
+      const me = json<{ user: { handle: string; hasGoogle: boolean } }>(
+        await api(test.app, { url: '/api/auth/me', cookie: sessionCookie(linked) }),
+      );
+      expect(me.user).toMatchObject({ handle: 'casey', hasGoogle: true });
+      const row = userRow(test.dataDir, 'casey@example.com');
+      expect(row?.google_sub).toBe('google-sub-casey');
+      expect(casey.cookie).toBeTruthy();
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('does not auto-link when Google reports email_verified false', async () => {
+    const google = googleApp({
+      claims: (nonce) => ({
+        nonce,
+        email_verified: false,
+        sub: 'google-sub-unverified-alice',
+        email: 'alice@example.com',
+      }),
+    });
+    const test = await createTestApp(google.config);
+    try {
+      await registerPassword(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice Local' });
+      const denied = await completeGoogle(test.app, google);
+      expect(String(denied.headers.location)).toContain('error=google_failed');
+      expect(sessionCookie(denied)).toBeUndefined();
+      const row = userRow(test.dataDir, 'alice@example.com');
+      expect(row?.google_sub).toBeNull();
+      expect(row?.google_email).toBeNull();
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('does not hijack an account already linked to a different Google subject', async () => {
+    let sub = 'google-sub-alice';
+    const google = googleApp({
+      claims: (nonce) => ({ nonce, sub, email: 'alice@example.com', name: 'Alice Example' }),
+    });
+    const test = await createTestApp(google.config);
+    try {
+      await registerPassword(test.app, { handle: 'keeper', email: 'keeper@example.com', display_name: 'Keeper' });
+      const created = await completeGoogle(test.app, google);
+      expect(sessionCookie(created)).toBeTruthy();
+      expect(userRow(test.dataDir, 'alice@example.com')?.google_sub).toBe('google-sub-alice');
+
+      sub = 'google-sub-other';
+      const hijack = await completeGoogle(test.app, google);
+      expect(String(hijack.headers.location)).toContain('error=google_linked');
+      expect(sessionCookie(hijack)).toBeUndefined();
+      expect(userRow(test.dataDir, 'alice@example.com')?.google_sub).toBe('google-sub-alice');
+      const login = await api(test.app, { url: String(hijack.headers.location) });
+      expect(login.body).toContain('That email is already linked to a different Google account.');
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('respects pending and disabled status when linking Google SSO', async () => {
+    const google = googleApp({
+      autoApprove: true,
+      claims: { sub: 'google-sub-bob', email: 'bob@example.com', name: 'Bob Google' },
+    });
+    const test = await createTestApp(google.config);
+    try {
+      const admin = await registerPassword(test.app, { handle: 'keeper', email: 'keeper@example.com', display_name: 'Keeper' });
+      const bob = await registerPassword(test.app, { handle: 'bob', email: 'bob@example.com', display_name: 'Bob Local' });
+      expect(bob.body).toMatchObject({ pending_approval: true });
+      const pending = await completeGoogle(test.app, google, '/oauth/authorize?client_id=dot');
+      expect(String(pending.headers.location)).toContain('pending=1');
+      expect(String(pending.headers.location)).toContain('next=');
+      expect(sessionCookie(pending)).toBeUndefined();
+      const pendingRow = userRow(test.dataDir, 'bob@example.com');
+      expect(pendingRow?.status).toBe('pending_approval');
+      expect(pendingRow?.google_sub).toBe('google-sub-bob');
+      expect(pendingRow?.role).toBe('user');
+
+      const users = json<{ users: { id: string; handle: string }[] }>(
+        await api(test.app, { url: '/api/admin/users', cookie: admin.cookie }),
+      );
+      const bobId = users.users.find((user) => user.handle === 'bob')?.id ?? '';
+      await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/approve`, cookie: admin.cookie, body: {} });
+      const approved = await completeGoogle(test.app, google);
+      expect(sessionCookie(approved)).toBeTruthy();
+
+      await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/disable`, cookie: admin.cookie, body: {} });
+      const disabled = await completeGoogle(test.app, google);
+      expect(String(disabled.headers.location)).toContain('error=google_disabled');
+      expect(sessionCookie(disabled)).toBeUndefined();
+      expect(userRow(test.dataDir, 'bob@example.com')?.status).toBe('disabled');
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('links Google onto the signed-in user when the verified email matches', async () => {
+    const google = googleApp({
+      claims: { sub: 'google-sub-alice', email: 'alice@example.com', name: 'Alice Google' },
+    });
+    const test = await createTestApp(google.config);
+    try {
+      const alice = await registerPassword(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice Local' });
+      const started = await api(test.app, { url: '/api/auth/google/start', cookie: alice.cookie });
+      const parsed = parseStart(String(started.headers.location));
+      google.setNonce(parsed.nonce);
+      const linked = await finishGoogle(test.app, parsed.state);
+      expect(sessionCookie(linked)).toBeTruthy();
+      const me = json<{ user: { handle: string; hasGoogle: boolean; hasPassword: boolean } }>(
+        await api(test.app, { url: '/api/auth/me', cookie: sessionCookie(linked) }),
+      );
+      expect(me.user).toMatchObject({ handle: 'alice', hasGoogle: true, hasPassword: true });
     } finally {
       await test.close();
     }

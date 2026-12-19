@@ -57,7 +57,7 @@ Public pages: `/privacy` and `/terms`.
 
 The first registered user is the admin and can sign in immediately. Everyone else registers a username, email, and either a password or a passkey, then waits in `pending_approval` until an admin approves them. Sign-in accepts a username and password, a username and passkey, or Continue with Google when Google OAuth is configured. Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie named `relay_session`.
 
-Google sign-in needs `public_base_url` and a Google OAuth client whose redirect URI is `{public_base_url}/api/auth/google/callback`. New Google users are approved immediately when `google_auto_approve` is true. Unverified Google emails are rejected.
+Google sign-in needs `public_base_url` and a Google OAuth client whose redirect URI is `{public_base_url}/api/auth/google/callback`. New Google users are approved immediately when `google_auto_approve` is true. Unverified Google emails are rejected. If a verified Google email matches an existing user, Relay links that Google sign-in onto the existing account and keeps the username, password, passkeys, role, agents, and approval state. An account already linked to a different Google subject is not changed.
 
 An admin can promote another user to admin, or remove admin from someone else. An admin cannot remove their own admin role, and the last active admin cannot be demoted. Profile is where a signed-in person sets a password, changes one, adds a backup passkey, or deletes a passkey. Deleting the last passkey is rejected when the account has no password and no linked Google sign-in.
 
