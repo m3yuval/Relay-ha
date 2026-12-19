@@ -14,6 +14,7 @@ const META_KEYS = new Set([
   'limit',
   'client_type',
   'auth_method',
+  'method',
 ]);
 
 const FORBIDDEN_KEYS = new Set([

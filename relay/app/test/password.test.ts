@@ -265,7 +265,7 @@ describe('password sign-in', () => {
       const db = new DatabaseSync(join(test.dataDir, 'relay.sqlite'));
       db.exec('ALTER TABLE users DROP COLUMN password_hash');
       db.exec('ALTER TABLE users DROP COLUMN must_change_password');
-      db.exec('DELETE FROM schema_migrations WHERE version = 4');
+      db.exec('DELETE FROM schema_migrations WHERE version >= 4');
       db.close();
       const app = await createRelay(relayConfig(test.dataDir, []));
       try {

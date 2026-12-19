@@ -30,6 +30,8 @@ export type SessionUser = {
   role: 'admin' | 'user';
   status: string;
   hasPassword: boolean;
+  hasGoogle: boolean;
+  googleEmail: string | null;
   mustChangePassword: boolean;
 };
 
@@ -177,6 +179,8 @@ export async function registrationVerify(
     role: created.role,
     status: created.status,
     hasPassword: false,
+    hasGoogle: false,
+    googleEmail: null,
     mustChangePassword: false,
   };
   if (created.status !== 'active') return { user };
@@ -354,6 +358,8 @@ export async function registerWithPassword(
     role: created.role,
     status: created.status,
     hasPassword: true,
+    hasGoogle: false,
+    googleEmail: null,
     mustChangePassword: false,
   };
   if (created.status !== 'active') return { user };
@@ -571,7 +577,7 @@ export function readUser(ctx: Ctx, req: FastifyRequest): SessionUser | undefined
   const row = get(
     ctx.db,
     `SELECT u.id, u.handle, u.email, u.display_name, u.role, u.status, u.password_hash, u.must_change_password,
-            s.id AS session_id, s.expires_at
+            u.google_sub, u.google_email, s.id AS session_id, s.expires_at
      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
     sha256Hex(token),
   );
@@ -621,6 +627,10 @@ export function publicUser(user: SessionUser) {
     status: user.status,
     has_password: user.hasPassword,
     hasPassword: user.hasPassword,
+    has_google: user.hasGoogle,
+    hasGoogle: user.hasGoogle,
+    google_email: user.googleEmail,
+    googleEmail: user.googleEmail,
     must_change_password: user.mustChangePassword,
   };
 }
@@ -644,8 +654,12 @@ export function deletePasskey(ctx: Ctx, user: SessionUser, passkeyId: string): v
   if (!row) throw new AppError(404, 'not_found', 'Passkey not found.');
   const countRow = get(ctx.db, 'SELECT COUNT(*) AS n FROM webauthn_credentials WHERE user_id = ?', user.id);
   const count = countRow ? Number(countRow.n) : 0;
-  if (!user.hasPassword && count <= 1) {
-    throw new AppError(400, 'cannot_delete_last_auth_method', 'Set a password or add another passkey before deleting your last passkey.');
+  if (!user.hasPassword && !user.hasGoogle && count <= 1) {
+    throw new AppError(
+      400,
+      'cannot_delete_last_auth_method',
+      'Set a password, keep Google sign-in, or add another passkey before deleting your last passkey.',
+    );
   }
   run(ctx.db, 'DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?', passkeyId, user.id);
   audit(ctx.db, {
@@ -658,7 +672,7 @@ export function deletePasskey(ctx: Ctx, user: SessionUser, passkeyId: string): v
   });
 }
 
-function createSession(ctx: Ctx, userId: string): string {
+export function createSession(ctx: Ctx, userId: string): string {
   const token = newToken('rly_s_');
   const now = Date.now();
   run(
@@ -726,6 +740,8 @@ function mapUser(row: Record<string, import('node:sqlite').SQLOutputValue>): Ses
     role: text(row, 'role') === 'admin' ? 'admin' : 'user',
     status: text(row, 'status'),
     hasPassword: maybeText(row, 'password_hash') !== null,
+    hasGoogle: maybeText(row, 'google_sub') !== null,
+    googleEmail: maybeText(row, 'google_email'),
     mustChangePassword: int(row, 'must_change_password') === 1,
   };
 }

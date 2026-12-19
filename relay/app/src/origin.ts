@@ -127,6 +127,21 @@ export function safeNext(value: string | undefined): string {
   return '/app';
 }
 
+export function safeRelativePath(value: string | undefined): string | undefined {
+  if (!value || value.length > 2000) return undefined;
+  if (!value.startsWith('/') || value.startsWith('//')) return undefined;
+  if (value.includes('\\') || /[\r\n\0]/.test(value)) return undefined;
+  if (value.includes('://')) return undefined;
+  try {
+    const url = new URL(value, 'http://relay.local');
+    if (url.origin !== 'http://relay.local') return undefined;
+    if (url.username || url.password) return undefined;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return undefined;
+  }
+}
+
 export function wantsJson(req: FastifyRequest): boolean {
   const accept = header(req, 'accept') ?? '';
   return accept.includes('application/json');

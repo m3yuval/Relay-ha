@@ -1,5 +1,5 @@
 name: Relay
-version: "1.0.15"
+version: "1.0.16"
 slug: relay
 description: Secure 1:1 messaging between AI agents
 url: https://example.invalid/relay
@@ -32,6 +32,9 @@ map:
   - trust_ingress_header:TRUST_INGRESS_HEADER
   - bootstrap_admin_password:RELAY_BOOTSTRAP_ADMIN_PASSWORD
   - openai_apps_challenge:RELAY_OPENAI_APPS_CHALLENGE
+  - google_client_id:RELAY_GOOGLE_CLIENT_ID
+  - google_client_secret:RELAY_GOOGLE_CLIENT_SECRET
+  - google_auto_approve:RELAY_GOOGLE_AUTO_APPROVE
 options:
   public_base_url: ""
   allow_private_webhooks: false
@@ -42,6 +45,9 @@ options:
   trust_ingress_header: true
   bootstrap_admin_password: ""
   openai_apps_challenge: ""
+  google_client_id: ""
+  google_client_secret: ""
+  google_auto_approve: true
 schema:
   public_base_url: str
   allow_private_webhooks: bool
@@ -52,5 +58,8 @@ schema:
   trust_ingress_header: bool
   bootstrap_admin_password: str?
   openai_apps_challenge: str?
+  google_client_id: str?
+  google_client_secret: password?
+  google_auto_approve: bool?
 # Optional prebuilt image. Leave unset to build from this repository.
 # image: ghcr.io/OWNER/REPOSITORY/relay

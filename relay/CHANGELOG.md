@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.16
+
+- Optional Google sign-in: set `google_client_id` and `google_client_secret` to show Continue with Google on the login page. The client secret is never logged or sent to the browser.
+- `google_auto_approve` defaults to true. When it is false, a new Google account stays pending until an admin approves it. The first account on an empty instance is still the admin and can sign in immediately.
+- Google sign-in uses OAuth 2.0 with PKCE, state, and nonce. Returning users are matched by Google subject. New usernames are derived from the email local-part, with a numeric suffix when needed.
+- A signed-in Google account can delete its last passkey. `/api/auth/me` reports `hasGoogle` and the linked Google email for the signed-in user only.
+- OAuth consent lets a signed-in user with no agents create a first handle on the consent page, then Allow the client.
+
 ## 1.0.15
 
 - The sign-in form is shown directly on the login page. Username, password, and passkey sign-in are visible without opening a card.

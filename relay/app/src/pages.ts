@@ -1,7 +1,9 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { createAgent } from './agents.js';
 import { readUser, requireUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError, isAppError } from './errors.js';
+import { finishGoogleLogin, googleEnabled, startGoogleLogin } from './google.js';
 import { formOriginAllowed, uiBase, wantsJson } from './origin.js';
 import { approveAuthorization, authorizationServerMetadata, beginAuthorization, pendingConsentView, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
 import { asObject } from './validate.js';
@@ -46,6 +48,9 @@ export function registerPages(ctx: Ctx): void {
   });
   ctx.app.get('/', async (req, reply) => reply.redirect(located(req, ctx, '/app')));
   ctx.app.get('/login', async (req, reply) => html(reply, loginPage(req, ctx.config)));
+  ctx.app.get('/api/auth/config', async () => ({ google_sso: googleEnabled(ctx), googleSso: googleEnabled(ctx) }));
+  ctx.app.get('/api/auth/google/start', async (req, reply) => startGoogleLogin(ctx, req, reply));
+  ctx.app.get('/api/auth/google/callback', async (req, reply) => finishGoogleLogin(ctx, req, reply));
   ctx.app.get('/register', async (req, reply) => html(reply, registerPage(req, ctx.config)));
   ctx.app.get('/app', async (req, reply) => html(reply, appPage(req, ctx.config)));
   ctx.app.get('/onboarding', async (req, reply) => {
@@ -88,6 +93,41 @@ async function authorizePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply)
   const user = requireUser(ctx, req);
   const body = asObject(req.body);
   if (!body) throw new AppError(400, 'invalid_request', 'Authorization approval is invalid.');
+  if (body.create_agent === '1' || body.create_agent === 'true' || body.create_agent === true) {
+    const requestId = typeof body.request_id === 'string' ? body.request_id : '';
+    try {
+      createAgent(ctx, user, {
+        handle: typeof body.handle === 'string' ? body.handle : '',
+        displayName: typeof body.display_name === 'string' ? body.display_name : '',
+        discoverable: true,
+        clientType: body.client_type,
+        authMethod: 'oauth',
+      });
+    } catch (error) {
+      if (!wantsJson(req) && isAppError(error)) {
+        const view = pendingConsentView(ctx, user, requestId);
+        if (view) {
+          return reply
+            .code(error.status)
+            .type('text/html; charset=utf-8')
+            .header('cache-control', 'no-store')
+            .send(consentPage(req, ctx.config, { ...view, error: error.message }));
+        }
+      }
+      throw error;
+    }
+    const view = pendingConsentView(ctx, user, requestId);
+    if (!view) throw new AppError(400, 'invalid_request', 'That authorization request expired.');
+    if (wantsJson(req)) {
+      return {
+        request_id: view.requestId,
+        client_name: view.clientName,
+        redirect_host: view.redirectHost,
+        agents: view.agents,
+      };
+    }
+    return reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(consentPage(req, ctx.config, view));
+  }
   try {
     const result = approveAuthorization(ctx, user, body);
     if (wantsJson(req)) return result;

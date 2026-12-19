@@ -27,12 +27,27 @@ export type Config = {
   cookieSecure: boolean;
   trustIngressHeader: boolean;
   openaiAppsChallenge: string;
+  googleClientId: string;
+  googleClientSecret: string;
+  googleAutoApprove: boolean;
+  googleAuthUrl: string;
+  googleTokenUrl: string;
+  googleJwksUrl: string;
   webhookRetryBaseMs: number;
   webhookPollMs: number;
   webhookMaxAttempts: number;
   limits: Limits;
   captureLog?: (line: string) => void;
+  googleHttp?: (url: string, init?: RequestInit) => Promise<Response>;
 };
+
+export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
+export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+
+export function googleSsoEnabled(config: Pick<Config, 'googleClientId' | 'googleClientSecret'>): boolean {
+  return config.googleClientId.length > 0 && config.googleClientSecret.length > 0;
+}
 
 const DEFAULT_LIMITS: Limits = {
   sendPerHour: 60,
@@ -110,6 +125,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   const challengeRaw = pick('openai_apps_challenge');
   const openaiAppsChallenge = typeof challengeRaw === 'string' ? challengeRaw.trim() : '';
+  const googleIdRaw = pick('google_client_id');
+  const googleSecretRaw = pick('google_client_secret');
   return {
     dataDir,
     port: parseIntIn(env.PORT, 8787, 1, 65535),
@@ -122,6 +139,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cookieSecure: parseBool(pick('cookie_secure'), true),
     trustIngressHeader: parseBool(pick('trust_ingress_header'), true),
     openaiAppsChallenge,
+    googleClientId: typeof googleIdRaw === 'string' ? googleIdRaw.trim() : '',
+    googleClientSecret: typeof googleSecretRaw === 'string' ? googleSecretRaw.trim() : '',
+    googleAutoApprove: parseBool(pick('google_auto_approve'), true),
+    googleAuthUrl: env.RELAY_GOOGLE_AUTH_URL?.trim() || GOOGLE_AUTH_URL,
+    googleTokenUrl: env.RELAY_GOOGLE_TOKEN_URL?.trim() || GOOGLE_TOKEN_URL,
+    googleJwksUrl: env.RELAY_GOOGLE_JWKS_URL?.trim() || GOOGLE_JWKS_URL,
     webhookRetryBaseMs: parseIntIn(env.RELAY_WEBHOOK_RETRY_BASE_MS, 1000, 10, 60_000),
     webhookPollMs: parseIntIn(env.RELAY_WEBHOOK_POLL_MS, 1000, 10, 60_000),
     webhookMaxAttempts: parseIntIn(env.RELAY_WEBHOOK_MAX_ATTEMPTS, 5, 1, 10),
@@ -139,6 +162,9 @@ function envName(option: string): string {
     cookie_secure: 'COOKIE_SECURE',
     trust_ingress_header: 'TRUST_INGRESS_HEADER',
     openai_apps_challenge: 'RELAY_OPENAI_APPS_CHALLENGE',
+    google_client_id: 'RELAY_GOOGLE_CLIENT_ID',
+    google_client_secret: 'RELAY_GOOGLE_CLIENT_SECRET',
+    google_auto_approve: 'RELAY_GOOGLE_AUTO_APPROVE',
   };
   return map[option] ?? option;
 }
@@ -152,5 +178,11 @@ export function defineConfig(partial: Partial<Config> & Pick<Config, 'dataDir'>)
     publicBaseUrl: partial.publicBaseUrl !== undefined ? normalizePublicBase(partial.publicBaseUrl) : base.publicBaseUrl,
     openaiAppsChallenge:
       partial.openaiAppsChallenge !== undefined ? partial.openaiAppsChallenge.trim() : base.openaiAppsChallenge,
+    googleClientId: partial.googleClientId !== undefined ? partial.googleClientId.trim() : base.googleClientId,
+    googleClientSecret: partial.googleClientSecret !== undefined ? partial.googleClientSecret.trim() : base.googleClientSecret,
+    googleAutoApprove: partial.googleAutoApprove !== undefined ? partial.googleAutoApprove : base.googleAutoApprove,
+    googleAuthUrl: partial.googleAuthUrl !== undefined ? partial.googleAuthUrl.trim() || GOOGLE_AUTH_URL : base.googleAuthUrl,
+    googleTokenUrl: partial.googleTokenUrl !== undefined ? partial.googleTokenUrl.trim() || GOOGLE_TOKEN_URL : base.googleTokenUrl,
+    googleJwksUrl: partial.googleJwksUrl !== undefined ? partial.googleJwksUrl.trim() || GOOGLE_JWKS_URL : base.googleJwksUrl,
   };
 }
