@@ -6,13 +6,20 @@ import { formOriginAllowed, uiBase, wantsJson } from './origin.js';
 import { approveAuthorization, authorizationServerMetadata, beginAuthorization, protectedResourceMetadata, registerClient, revokeToken, token } from './oauth.js';
 import { asObject } from './validate.js';
 import { readAsset, readBinaryAsset } from './ui/assets.js';
-import { appPage, consentPage, loginPage, onboardingPage, registerPage } from './ui/html.js';
+import { appPage, consentPage, loginPage, onboardingPage, privacyPage, registerPage, termsPage } from './ui/html.js';
 
 export function registerPages(ctx: Ctx): void {
   const html = (reply: FastifyReply, body: string) => reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(body);
   ctx.app.get('/healthz', async () => {
     ctx.db.prepare('SELECT 1 AS ok').get();
     return { ok: true, service: 'relay' };
+  });
+  ctx.app.get('/privacy', async (req, reply) => html(reply, privacyPage(req, ctx.config)));
+  ctx.app.get('/terms', async (req, reply) => html(reply, termsPage(req, ctx.config)));
+  ctx.app.get('/.well-known/openai-apps-challenge', async (_req, reply) => {
+    const token = ctx.config.openaiAppsChallenge.trim();
+    if (!token) return reply.code(404).send({ error: 'not_found', message: 'Not found.' });
+    return reply.type('text/plain; charset=utf-8').header('cache-control', 'no-store').send(token);
   });
   ctx.app.get('/.well-known/oauth-protected-resource', async (req) => protectedResourceMetadata(ctx, req));
   ctx.app.get('/.well-known/oauth-protected-resource/mcp', async (req) => protectedResourceMetadata(ctx, req));

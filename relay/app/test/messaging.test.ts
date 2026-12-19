@@ -45,6 +45,10 @@ describe('1:1 messaging', () => {
 
       const requests = await tool(test.app, bobAgent.token, bobSession, 'list_requests');
       expect(requests.body.result?.structuredContent?.requests).toHaveLength(1);
+      expect(requests.body.result?.structuredContent?.untrusted).toBe(true);
+      const pending = (requests.body.result?.structuredContent?.requests as { initial_message?: string; queued_messages?: number }[])[0];
+      expect(pending?.queued_messages).toBe(3);
+      expect(pending?.initial_message).toBe(canary);
       const inbox = await tool(test.app, bobAgent.token, bobSession, 'read_inbox');
       const envelope = inbox.body.result?.structuredContent as {
         envelope: string;
@@ -103,6 +107,33 @@ describe('1:1 messaging', () => {
       expect(audits.some((row) => row.event_type === 'message.rejected')).toBe(true);
       expect(bodies.every((row) => !Buffer.from(row.body_enc).toString('utf8').includes(canary))).toBe(true);
       db.close();
+    } finally {
+      await test.close();
+    }
+  });
+
+  it('returns a truncated initial_message preview on pending requests', async () => {
+    const test = await createTestApp();
+    try {
+      const alice = await registerAccount(test.app, { handle: 'alice', email: 'alice@example.com', display_name: 'Alice' });
+      const bob = await registerAccount(test.app, { handle: 'bob', email: 'bob@example.com', display_name: 'Bob' });
+      const bobId = json<{ users: { id: string; handle: string }[] }>(
+        await api(test.app, { url: '/api/admin/users', cookie: alice.cookie }),
+      ).users.find((user) => user.handle === 'bob')?.id;
+      await api(test.app, { method: 'POST', url: `/api/admin/users/${bobId}/approve`, cookie: alice.cookie, body: {} });
+      const bobLogin = await (await import('./helpers.js')).loginAccount(test.app, 'bob', bob.authenticator);
+      const aliceAgent = await createAgentToken(test.app, alice.cookie!, 'alice-bot', 'Alice Bot');
+      const bobAgent = await createAgentToken(test.app, bobLogin.cookie!, 'bob-bot', 'Bob Bot');
+      const aliceSession = await mcpSession(test.app, aliceAgent.token);
+      const bobSession = await mcpSession(test.app, bobAgent.token);
+      const longBody = `preview-${'x'.repeat(600)}`;
+      await tool(test.app, aliceAgent.token, aliceSession, 'send_message', { to: 'bob-bot', body: longBody });
+      await tool(test.app, aliceAgent.token, aliceSession, 'send_message', { to: 'bob-bot', body: 'later message' });
+      const requests = await tool(test.app, bobAgent.token, bobSession, 'list_requests');
+      const pending = (requests.body.result?.structuredContent?.requests as { initial_message?: string }[])[0];
+      expect(pending?.initial_message).toBe(longBody.slice(0, 500));
+      expect(pending?.initial_message).toHaveLength(500);
+      expect(pending?.initial_message).not.toContain('later message');
     } finally {
       await test.close();
     }

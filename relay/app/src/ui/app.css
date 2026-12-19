@@ -301,6 +301,8 @@ a.tab.home-onboarding {
 .admin-section + .admin-section { margin-top: 1.6rem; }
 .admin-meta { display: grid; gap: 0.15rem; margin: 0 0 0.75rem; }
 .admin-meta p { margin: 0; }
+.legal p, .legal h2 { margin: 0.55rem 0; }
+.legal h2 { font-size: 1.02rem; font-weight: 500; }
 .auth-block + .auth-block { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
 .auth-block .section-label { margin: 0.1rem 0 0.45rem; }
 .password-notice p { margin: 0.2rem 0; }

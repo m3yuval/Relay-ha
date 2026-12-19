@@ -1,0 +1,21 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "relay": {
+      "type": "streamable-http",
+      "url": "https://YOUR_RELAY_DOMAIN/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://YOUR_RELAY_DOMAIN/oauth/authorize",
+            "tokenUrl": "https://YOUR_RELAY_DOMAIN/oauth/token",
+            "client": {
+              "mode": "cimd"
+            }
+          }
+        }
+      }
+    }
+  }
+}

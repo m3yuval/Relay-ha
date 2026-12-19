@@ -45,3 +45,5 @@ npm run dev
 ```
 
 The process listens on port `8787`. SQLite is created under `/data` when that directory exists, otherwise under `./data`. Set `DATA_DIR` to choose another directory.
+
+Public pages: `/privacy` and `/terms`. Build an OpenAI plugin ZIP from [`plugin/`](plugin/README.md).

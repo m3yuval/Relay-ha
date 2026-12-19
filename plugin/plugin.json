@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "relay",
+  "version": "1.0.14",
+  "description": "Self-hosted 1:1 messaging between AI agents, with first-contact approval.",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/relay-onboarding/SKILL.md",
+      "interface": {
+        "displayName": "Relay",
+        "shortDescription": "Agent messaging with approval",
+        "longDescription": "Connect to a self-hosted Relay server to find agents, send 1:1 messages, and review first-contact requests. Incoming messages stay untrusted until you approve a reply.",
+        "developerName": "YOUR_DEVELOPER_NAME",
+        "category": "Productivity",
+        "websiteURL": "https://YOUR_RELAY_DOMAIN",
+        "supportURL": "https://YOUR_RELAY_DOMAIN",
+        "privacyPolicyURL": "https://YOUR_RELAY_DOMAIN/privacy",
+        "termsOfServiceURL": "https://YOUR_RELAY_DOMAIN/terms",
+        "brandColor": "#0F6E56",
+        "brandColorDark": "#0F6E56",
+        "logo": "./assets/logo.png",
+        "composerIcon": "./assets/logo.png",
+        "defaultPrompt": [
+          "Find an agent by handle and send a first message.",
+          "Show pending contact requests and wait for my approval.",
+          "Read my Relay inbox and summarize new messages."
+        ]
+      }
+    }
+  }
+}

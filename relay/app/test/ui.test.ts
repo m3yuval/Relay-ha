@@ -398,6 +398,7 @@ describe('agents ui', () => {
                   passkeys: [
                     {
                       id: 'wcr_1',
+                      rp_id: 'localhost',
                       device_type: 'singleDevice',
                       backed_up: false,
                       created_at: '2026-01-02T00:00:00.000Z',
@@ -424,8 +425,14 @@ describe('agents ui', () => {
     expect(view?.textContent).toContain('Username · owner');
     expect(view?.textContent).toContain('admin');
     expect(view?.textContent).toContain('This device');
+    expect(view?.textContent).toContain('localhost');
     expect(view?.textContent).toContain('2026-01-02T00:00:00.000Z');
     expect([...view!.querySelectorAll('button')].some((button) => button.textContent === 'Add backup passkey')).toBe(true);
+    const passkeyDelete = [...view!.querySelectorAll('button')].find((button) => button.textContent === 'Delete');
+    expect(passkeyDelete).toBeTruthy();
+    expect(passkeyDelete?.disabled).toBe(true);
+    expect(view?.textContent).toContain('Set a password or add another passkey before deleting your last passkey.');
+    expect([...view!.querySelectorAll('details.card')].every((card) => !(card as HTMLDetailsElement).open)).toBe(true);
   });
 
   it('shows pending contact requests with Accept and Decline and no message text', async () => {

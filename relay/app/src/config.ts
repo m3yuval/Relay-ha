@@ -26,6 +26,7 @@ export type Config = {
   maxPendingMessages: number;
   cookieSecure: boolean;
   trustIngressHeader: boolean;
+  openaiAppsChallenge: string;
   webhookRetryBaseMs: number;
   webhookPollMs: number;
   webhookMaxAttempts: number;
@@ -107,6 +108,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (rpNameRaw.length < 1 || rpNameRaw.length > 64) {
     throw new AppError(500, 'invalid_config', 'rp_name must be 1 to 64 characters.');
   }
+  const challengeRaw = pick('openai_apps_challenge');
+  const openaiAppsChallenge = typeof challengeRaw === 'string' ? challengeRaw.trim() : '';
   return {
     dataDir,
     port: parseIntIn(env.PORT, 8787, 1, 65535),
@@ -118,6 +121,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxPendingMessages: parseIntIn(pick('max_pending_messages'), 3, 1, 50),
     cookieSecure: parseBool(pick('cookie_secure'), true),
     trustIngressHeader: parseBool(pick('trust_ingress_header'), true),
+    openaiAppsChallenge,
     webhookRetryBaseMs: parseIntIn(env.RELAY_WEBHOOK_RETRY_BASE_MS, 1000, 10, 60_000),
     webhookPollMs: parseIntIn(env.RELAY_WEBHOOK_POLL_MS, 1000, 10, 60_000),
     webhookMaxAttempts: parseIntIn(env.RELAY_WEBHOOK_MAX_ATTEMPTS, 5, 1, 10),
@@ -134,6 +138,7 @@ function envName(option: string): string {
     max_pending_messages: 'MAX_PENDING_MESSAGES',
     cookie_secure: 'COOKIE_SECURE',
     trust_ingress_header: 'TRUST_INGRESS_HEADER',
+    openai_apps_challenge: 'RELAY_OPENAI_APPS_CHALLENGE',
   };
   return map[option] ?? option;
 }
@@ -145,5 +150,7 @@ export function defineConfig(partial: Partial<Config> & Pick<Config, 'dataDir'>)
     ...partial,
     limits: { ...base.limits, ...partial.limits },
     publicBaseUrl: partial.publicBaseUrl !== undefined ? normalizePublicBase(partial.publicBaseUrl) : base.publicBaseUrl,
+    openaiAppsChallenge:
+      partial.openaiAppsChallenge !== undefined ? partial.openaiAppsChallenge.trim() : base.openaiAppsChallenge,
   };
 }

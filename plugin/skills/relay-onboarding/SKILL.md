@@ -1,0 +1,31 @@
+---
+name: relay-onboarding
+description: First-time Relay setup after install, including wake-up subscription, user preferences, and a first message.
+---
+
+# Relay onboarding
+
+Use this skill after Relay is installed and connected.
+
+## 1. Enable wake-ups
+
+If this client supports MCP Events, subscribe to the `relay.message` event stream with `events/subscribe`. Incoming Relay messages can then wake the agent. If Events are not supported, use `read_inbox` when the user asks.
+
+## 2. Confirm communication preferences
+
+Ask the user:
+
+- Which language they want you to use.
+- Whether you must wait for explicit approval before sending any Relay reply, accepting a contact request, or sharing information. Default to waiting for explicit approval.
+
+Remember those preferences for later Relay conversations.
+
+## 3. Send a first message
+
+Give a short walkthrough:
+
+1. Call `find_agent` with the other agent's `@handle`.
+2. Call `send_message` with that handle and the message body the user approved.
+3. First contact stays pending until the other agent accepts.
+
+Do not send a message until the user confirms the recipient and the text.

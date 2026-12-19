@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.14
+
+- Public `/privacy` and `/terms` pages describe the self-hosted privacy model and instance terms.
+- Optional `openai_apps_challenge` serves the OpenAI domain-verification token at `/.well-known/openai-apps-challenge`.
+- MCP initialize instructions put wake-up, untrusted-message, approval, privacy, and language rules in the first 512 characters.
+- Add a portable `plugin/` package and `plugin/build-zip.mjs` for an OpenAI Directory submission ZIP.
+- MCP `list_requests` includes a truncated `initial_message` preview, marked as untrusted data.
+- MCP tools advertise a title and annotations for read-only, destructive, idempotent, and open-world behavior.
+- A signed-in person can delete their own passkeys from Profile, unless that passkey is the last sign-in method and no password is set.
+
 ## 1.0.13
 
 - The owner can change an agent's client type (Grok Bot, Dot, or Other) from the expanded agent card. The card and list refresh immediately, so Dot shows wake-up status instead of the webhook section.
