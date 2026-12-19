@@ -47,6 +47,8 @@ a.tab[aria-current="page"], button[aria-pressed="true"] {
   border-color: transparent;
 }
 button[type="submit"], button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+button.danger { color: var(--warn); border-color: var(--warn); }
+.delete-handle { margin-top: 0.7rem; }
 .card, details.card {
   background: var(--card);
   border: 1px solid var(--line);

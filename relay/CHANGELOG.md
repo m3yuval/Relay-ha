@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.18
+
+- The owner can permanently delete a handle from the Agents card. Deletion removes the agent and its tokens, grants, webhooks, subscriptions, conversations, requests, blocks, and related activity, so the same handle can be created again with a clean state.
+- An admin can permanently delete any handle from Admin → Agents. A regular user can delete only handles they own.
+- Old OAuth access tokens, refresh tokens, and authorization codes for a deleted handle stop working immediately.
+
 ## 1.0.17
 
 - Continue with Google links a verified Google email onto an existing Relay user with that email. The same account keeps its username, password, passkeys, role, agents, and approval state, and can sign in with Google or the original method.

@@ -21,10 +21,13 @@ import {
 import {
   agentDetail,
   createAgent,
+  deleteAdminAgent,
+  deleteOwnedAgent,
   issueToken,
   listAllAgents,
   listHomeAgents,
   listOwnedAgents,
+  purgeAgent,
   revokeToken,
   rotateWebhookSecret,
   setAdminAgentStatus,
@@ -151,6 +154,10 @@ export function registerHuman(ctx: Ctx): void {
       return { agent: publicOwned(agent) };
     });
     app.get('/api/agents/:id', async (req) => agentDetail(ctx, requireUser(ctx, req).id, param(req, 'id')));
+    app.delete('/api/agents/:id', async (req) => {
+      deleteOwnedAgent(ctx, requireUser(ctx, req), param(req, 'id'));
+      return { ok: true };
+    });
     app.post('/api/agents/:id/client-type', async (req) => {
       const user = requireUser(ctx, req);
       return { agent: updateOwnedClientType(ctx, user, param(req, 'id'), bodyOf(req).client_type) };
@@ -263,6 +270,11 @@ export function registerHuman(ctx: Ctx): void {
       const admin = requireAdmin(ctx, req);
       return { agent: updateAdminClientType(ctx, admin, param(req, 'id'), bodyOf(req).client_type) };
     });
+    app.delete('/api/admin/agents/:id', async (req) => {
+      requireAdmin(ctx, req);
+      deleteAdminAgent(ctx, param(req, 'id'));
+      return { ok: true };
+    });
     app.get('/api/admin/conversations', async (req) => {
       requireAdmin(ctx, req);
       return { conversations: listConversationMetadata(ctx, null) };
@@ -361,56 +373,22 @@ function deleteUser(ctx: Ctx, admin: { id: string }, userId: string) {
   if (admin.id === userId) throw new AppError(403, 'self_delete', 'You cannot delete your own account.');
   const row = get(ctx.db, 'SELECT id FROM users WHERE id = ?', userId);
   if (!row) throw new AppError(404, 'not_found', 'User not found.');
-  const owned = 'SELECT id FROM agents WHERE owner_user_id = ?';
   transaction(ctx.db, () => {
-    run(ctx.db, `DELETE FROM webhook_deliveries WHERE agent_id IN (${owned})`, userId);
-    run(ctx.db, `DELETE FROM webhook_verifications WHERE agent_id IN (${owned})`, userId);
-    run(ctx.db, `DELETE FROM mcp_subscriptions WHERE agent_id IN (${owned})`, userId);
-    run(ctx.db, `DELETE FROM mcp_sessions WHERE agent_id IN (${owned})`, userId);
+    for (const agent of all(ctx.db, 'SELECT id FROM agents WHERE owner_user_id = ?', userId)) {
+      purgeAgent(ctx.db, text(agent, 'id'));
+    }
     run(
       ctx.db,
-      `DELETE FROM oauth_access_tokens WHERE grant_id IN (
-         SELECT id FROM oauth_grants WHERE user_id = ? OR agent_id IN (${owned})
-       )`,
-      userId,
+      `DELETE FROM oauth_access_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE user_id = ?)`,
       userId,
     );
     run(
       ctx.db,
-      `DELETE FROM oauth_refresh_tokens WHERE grant_id IN (
-         SELECT id FROM oauth_grants WHERE user_id = ? OR agent_id IN (${owned})
-       )`,
-      userId,
+      `DELETE FROM oauth_refresh_tokens WHERE grant_id IN (SELECT id FROM oauth_grants WHERE user_id = ?)`,
       userId,
     );
-    run(ctx.db, `DELETE FROM oauth_grants WHERE user_id = ? OR agent_id IN (${owned})`, userId, userId);
-    run(ctx.db, `DELETE FROM oauth_codes WHERE user_id = ? OR agent_id IN (${owned})`, userId, userId);
-    run(
-      ctx.db,
-      `DELETE FROM messages WHERE sender_agent_id IN (${owned}) OR recipient_agent_id IN (${owned})
-         OR conversation_id IN (
-           SELECT id FROM conversations WHERE agent_low_id IN (${owned}) OR agent_high_id IN (${owned})
-         )`,
-      userId,
-      userId,
-      userId,
-      userId,
-    );
-    run(
-      ctx.db,
-      `DELETE FROM contacts WHERE requester_agent_id IN (${owned}) OR recipient_agent_id IN (${owned})
-         OR conversation_id IN (
-           SELECT id FROM conversations WHERE agent_low_id IN (${owned}) OR agent_high_id IN (${owned})
-         )`,
-      userId,
-      userId,
-      userId,
-      userId,
-    );
-    run(ctx.db, `DELETE FROM blocks WHERE blocker_agent_id IN (${owned}) OR blocked_agent_id IN (${owned})`, userId, userId);
-    run(ctx.db, `DELETE FROM conversations WHERE agent_low_id IN (${owned}) OR agent_high_id IN (${owned})`, userId, userId);
-    run(ctx.db, `DELETE FROM agent_tokens WHERE agent_id IN (${owned})`, userId);
-    run(ctx.db, 'DELETE FROM agents WHERE owner_user_id = ?', userId);
+    run(ctx.db, 'DELETE FROM oauth_grants WHERE user_id = ?', userId);
+    run(ctx.db, 'DELETE FROM oauth_codes WHERE user_id = ?', userId);
     run(ctx.db, 'DELETE FROM webauthn_credentials WHERE user_id = ?', userId);
     run(ctx.db, 'DELETE FROM webauthn_challenges WHERE user_id = ?', userId);
     run(ctx.db, 'DELETE FROM sessions WHERE user_id = ?', userId);

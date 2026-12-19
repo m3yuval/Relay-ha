@@ -252,6 +252,8 @@ describe('agents ui', () => {
     expect(grokCard.textContent).not.toContain('Wake-up: MCP Events');
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'Save webhook')).toBe(true);
     expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'New bearer token')).toBe(true);
+    expect([...dotCard.querySelectorAll('button')].some((button) => button.textContent === 'Delete handle')).toBe(true);
+    expect([...grokCard.querySelectorAll('button')].some((button) => button.textContent === 'Delete handle')).toBe(true);
     const webhookType = [...grokCard.querySelectorAll('select')].find((select) => select.querySelector('option[value="signature"]'));
     expect(webhookType?.value).toBe('bearer');
     expect(webhookType?.querySelector('option[value="bearer"]')?.textContent).toContain('Grok Bot');
@@ -868,6 +870,8 @@ describe('home and admin delete', () => {
     expect(live?.textContent ?? '').not.toMatch(/webhook/i);
     expect(grok?.textContent).toContain('Webhook active');
     expect(grok?.textContent).toContain('Bearer');
+    expect([...dot!.querySelectorAll('button')].some((button) => button.textContent === 'Delete handle')).toBe(true);
+    expect([...grok!.querySelectorAll('button')].some((button) => button.textContent === 'Delete handle')).toBe(true);
     [...paused!.querySelectorAll('button')].find((button) => button.textContent === 'Enable')?.click();
     await vi.waitFor(() => {
       expect(calls.some((call) => call.includes('/api/admin/users/usr_disabled/enable'))).toBe(true);
@@ -1289,5 +1293,64 @@ describe('role and password controls', () => {
     });
     expect([...document.querySelectorAll('#view button')].some((button) => button.textContent === 'Create password')).toBe(false);
     expect(document.getElementById('view')?.textContent).toContain('Current password');
+  });
+
+  it('renders Delete handle inside a collapsed agent card and requires confirmation', async () => {
+    shell();
+    location.hash = '#agents';
+    const deleted: string[] = [];
+    const detail = {
+      id: 'agt_1',
+      handle: '@alice-bot',
+      display_name: 'Alice Bot',
+      status: 'active',
+      client_type: 'dot',
+      auth_method: 'oauth',
+      webhook_url: null,
+      webhook_secret_set: false,
+      tokens: [],
+      blocks: [],
+      grants: [],
+      wake_up: { subscribed: false, event: 'relay.message', created_at: null, last_delivery_at: null },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'DELETE') deleted.push(path);
+        const payload = path.endsWith('/api/me')
+          ? { user: { role: 'member' } }
+          : path.endsWith('/api/agents')
+            ? { agents: [{ id: detail.id, handle: detail.handle, display_name: detail.display_name, status: detail.status, client_type: 'dot', auth_method: 'oauth' }] }
+            : path.includes('/api/agents/')
+              ? detail
+              : {};
+        return jsonResponse(payload);
+      }),
+    );
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    loadApp();
+    await vi.waitFor(() => {
+      expect(document.querySelector('details.agent-card')).toBeTruthy();
+    });
+    const card = document.querySelector('details.agent-card');
+    if (!(card instanceof HTMLDetailsElement)) throw new Error('agent card missing');
+    expect(card.open).toBe(false);
+    expect(card.hasAttribute('open')).toBe(false);
+    const button = [...card.querySelectorAll('button')].find((node) => node.textContent === 'Delete handle');
+    expect(button).toBeTruthy();
+    expect(card.textContent ?? '').not.toMatch(/webhook/i);
+    button?.click();
+    expect(confirm).toHaveBeenCalled();
+    expect(String(confirm.mock.calls[0]?.[0])).toMatch(/permanent/i);
+    expect(String(confirm.mock.calls[0]?.[0])).toContain('@alice-bot');
+    expect(deleted).toEqual([]);
+    confirm.mockReturnValue(true);
+    button?.click();
+    await vi.waitFor(() => {
+      expect(deleted.some((path) => path.endsWith('/api/agents/agt_1'))).toBe(true);
+    });
   });
 });

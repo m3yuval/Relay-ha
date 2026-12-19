@@ -357,6 +357,11 @@ function finish(ctx: Ctx, job: NonNullable<ReturnType<typeof get>>, attempts: nu
   const id = text(job, 'id');
   const agentId = text(job, 'agent_id');
   const conversationId = conversationFromPayload(text(job, 'payload_json'));
+  if (!get(ctx.db, 'SELECT id FROM webhook_deliveries WHERE id = ?', id)) return;
+  if (!get(ctx.db, 'SELECT id FROM agents WHERE id = ?', agentId)) {
+    run(ctx.db, 'DELETE FROM webhook_deliveries WHERE id = ?', id);
+    return;
+  }
   if (result.ok) {
     run(ctx.db, `UPDATE webhook_deliveries SET status = 'delivered', delivered_at = ?, last_status = ?, last_error = NULL WHERE id = ?`, Date.now(), result.status, id);
     noteSubscription(ctx, maybeText(job, 'subscription_id'), null);
