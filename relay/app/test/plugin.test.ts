@@ -63,7 +63,7 @@ describe('OpenAI plugin package', () => {
     };
     expect(plugin.$schema).toBe('https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
     expect(plugin.name).toBe('relay');
-    expect(plugin.version).toBe('1.0.19');
+    expect(plugin.version).toBe('1.0.20');
     expect(plugin.extensions['com.openai'].onboardingSkill).toBe('./skills/relay-onboarding/SKILL.md');
     expect(plugin.extensions['com.openai'].interface.displayName).toBe('Relay');
     expect(plugin.extensions['com.openai'].interface.shortDescription).toBe('Agent messaging with approval');
