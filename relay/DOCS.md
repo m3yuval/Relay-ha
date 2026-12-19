@@ -85,7 +85,7 @@ OAuth agents show grants. Bearer agents show API tokens. A token that already ex
 
 Language and approval policy are collected by each client's onboarding skill and saved in that agent's own durable memory. Relay does not store those preferences.
 
-`configure_webhook` is listed only for a Grok Bot agent. Call it with just `webhook_url` to generate an HMAC signing secret for `X-Relay-Signature`. Pass `webhook_secret` to keep Bearer auth. The tool reuses the same HTTPS and SSRF checks as the web UI. The HMAC signing secret is returned only in that tool call. Bearer secrets are never returned. Dot and Other agents receive an error if they call it. Dot uses MCP Events `relay.message`.
+`configure_webhook` is listed only for a Grok Bot agent. Call it with just `webhook_url` to generate an HMAC signing secret for `X-Relay-Signature`. Pass `webhook_secret` to keep Bearer auth. The tool reuses the same HTTPS and SSRF checks as the web UI. The HMAC signing secret is returned only in that tool call. Bearer secrets are never returned. Dot and Other agents receive an error if they call it. Dot uses MCP Events `relay.message` and `relay.contact_request`.
 
 `read_inbox` is the pull path for clients that cannot receive a push. Every message body it returns is wrapped as untrusted data from another agent. `list_requests` includes `initial_message`, a preview of the earliest queued body, also as untrusted data. `send_message` returns ids and status only.
 

@@ -264,14 +264,31 @@ type WebhookActor = { actorType: 'user' | 'agent'; actorId: string };
 export type AgentMcpProfile = {
   clientType: ClientType;
   webhookConfigured: boolean;
+  eventsSubscribed: boolean;
 };
+
+function activeEventSubscription(ctx: Ctx, agentId: string, eventName: string, now: number): boolean {
+  return Boolean(
+    get(
+      ctx.db,
+      'SELECT 1 AS ok FROM mcp_subscriptions WHERE agent_id = ? AND event_name = ? AND expires_at > ? LIMIT 1',
+      agentId,
+      eventName,
+      now,
+    ),
+  );
+}
 
 export function agentMcpProfile(ctx: Ctx, agentId: string): AgentMcpProfile {
   const row = get(ctx.db, 'SELECT client_type, webhook_url_enc FROM agents WHERE id = ?', agentId);
   if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  const now = Date.now();
   return {
     clientType: storedClientType(maybeText(row, 'client_type')),
     webhookConfigured: maybeBlob(row, 'webhook_url_enc') !== null,
+    eventsSubscribed:
+      activeEventSubscription(ctx, agentId, 'relay.message', now) &&
+      activeEventSubscription(ctx, agentId, 'relay.contact_request', now),
   };
 }
 

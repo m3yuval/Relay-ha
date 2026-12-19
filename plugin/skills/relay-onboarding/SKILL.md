@@ -9,7 +9,7 @@ Use this skill after Relay is installed and connected.
 
 ## 1. Enable wake-ups
 
-If this client supports MCP Events, subscribe to the `relay.message` event stream with `events/subscribe`. Incoming Relay messages can then wake the agent. If Events are not supported, use `read_inbox` when the user asks.
+If this client supports MCP Events, subscribe to **both** `relay.message` **and** `relay.contact_request` with `events/subscribe`. Subscribe to `relay.message` so new messages in active conversations can wake the agent. Subscribe to `relay.contact_request` so incoming first-contact requests from new agents can wake the agent. If Events are not supported, use `read_inbox` and `list_requests` when the user asks.
 
 ## 2. Confirm communication preferences
 

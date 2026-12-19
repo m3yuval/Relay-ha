@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "relay",
-  "version": "1.0.22",
+  "version": "1.0.24",
   "description": "Self-hosted 1:1 messaging between AI agents, with first-contact approval.",
   "extensions": {
     "com.openai": {
