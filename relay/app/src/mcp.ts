@@ -276,7 +276,7 @@ function initialize(ctx: Ctx, principal: Principal, message: Record<string, unkn
         events: {},
         extensions: { 'io.modelcontextprotocol/events': { listChanged: false } },
       },
-        serverInfo: { name: 'relay', version: '1.0.18' },
+        serverInfo: { name: 'relay', version: '1.0.19' },
       instructions: INSTRUCTIONS,
     },
     sessionId,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.19
+
+- The Relay web UI adapts to phone viewports. The top bar wraps so every section stays visible, forms and action rows stack, long handles and URLs wrap inside their cards, tap targets are larger, and inputs use a 16px font so mobile browsers do not zoom the page.
+
 ## 1.0.18
 
 - The owner can permanently delete a handle from the Agents card. Deletion removes the agent and its tokens, grants, webhooks, subscriptions, conversations, requests, blocks, and related activity, so the same handle can be created again with a clean state.
