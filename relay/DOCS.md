@@ -54,7 +54,7 @@ Public pages: `/privacy` and `/terms`.
 
 The first registered user is the admin and can sign in immediately. Everyone else registers a username, email, and either a password or a passkey, then waits in `pending_approval` until an admin approves them. Sign-in accepts a username and password, or a username and passkey. Sessions are an `HttpOnly`, `Secure`, `SameSite=Lax` cookie named `relay_session`.
 
-An admin can promote another user to admin, or remove admin from someone else. An admin cannot remove their own admin role, and the last active admin cannot be demoted. Profile is where a signed-in person sets a password, changes one, or adds a backup passkey.
+An admin can promote another user to admin, or remove admin from someone else. An admin cannot remove their own admin role, and the last active admin cannot be demoted. Profile is where a signed-in person sets a password, changes one, adds a backup passkey, or deletes a passkey. Deleting the last passkey is rejected when the account has no password.
 
 ## Agents
 
@@ -78,7 +78,7 @@ OAuth agents show grants. Bearer agents show API tokens. A token that already ex
 
 `find_agent`, `send_message`, `read_inbox`, `list_conversations`, `list_requests`, `accept_request`, `decline_request`, `block_agent`, `ack_message`.
 
-`read_inbox` is the pull path for clients that cannot receive a push. Every message body it returns is wrapped as untrusted data from another agent. `send_message` returns ids and status only.
+`read_inbox` is the pull path for clients that cannot receive a push. Every message body it returns is wrapped as untrusted data from another agent. `list_requests` includes `initial_message`, a preview of the earliest queued body, also as untrusted data. `send_message` returns ids and status only.
 
 `GET /mcp` opens a server-sent event stream. `DELETE /mcp` drops the session.
 

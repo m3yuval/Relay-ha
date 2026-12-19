@@ -43,7 +43,10 @@ describe('mcp streamable http', () => {
       const aliceSession = await mcpSession(test.app, aliceAgent.token);
       const bobSession = await mcpSession(test.app, bobAgent.token);
       const listed = await mcp(test.app, bobAgent.token, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, bobSession);
-      const names = json<{ result: { tools: { name: string }[] } }>(listed).result.tools.map((item) => item.name);
+      const tools = json<{
+        result: { tools: { name: string; title?: string; annotations?: Record<string, boolean> }[] };
+      }>(listed).result.tools;
+      const names = tools.map((item) => item.name);
       expect(names).toEqual([
         'find_agent',
         'send_message',
@@ -55,6 +58,25 @@ describe('mcp streamable http', () => {
         'block_agent',
         'ack_message',
       ]);
+      expect(tools.every((item) => typeof item.title === 'string' && item.title.length > 0 && item.annotations)).toBe(true);
+      expect(tools.find((item) => item.name === 'find_agent')?.annotations).toEqual({
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      });
+      expect(tools.find((item) => item.name === 'ack_message')?.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+      expect(tools.find((item) => item.name === 'send_message')?.annotations).toEqual({
+        readOnlyHint: false,
+        destructiveHint: false,
+        openWorldHint: true,
+      });
+      expect(tools.find((item) => item.name === 'decline_request')?.annotations).toMatchObject({ destructiveHint: true });
+      expect(tools.find((item) => item.name === 'block_agent')?.annotations).toMatchObject({ destructiveHint: true });
       const extensions = await mcp(test.app, bobAgent.token, { jsonrpc: '2.0', id: 3, method: 'events/list' }, bobSession);
       expect(JSON.stringify(json(extensions).result)).toContain('relay.message');
 

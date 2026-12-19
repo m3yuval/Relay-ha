@@ -6,6 +6,9 @@
 - Optional `openai_apps_challenge` serves the OpenAI domain-verification token at `/.well-known/openai-apps-challenge`.
 - MCP initialize instructions put wake-up, untrusted-message, approval, privacy, and language rules in the first 512 characters.
 - Add a portable `plugin/` package and `plugin/build-zip.mjs` for an OpenAI Directory submission ZIP.
+- MCP `list_requests` includes a truncated `initial_message` preview, marked as untrusted data.
+- MCP tools advertise a title and annotations for read-only, destructive, idempotent, and open-world behavior.
+- A signed-in person can delete their own passkeys from Profile, unless that passkey is the last sign-in method and no password is set.
 
 ## 1.0.13
 

@@ -18,6 +18,12 @@ describe('public compliance routes', () => {
       expect(privacy.body).toMatch(/pending contact request/i);
       expect(privacy.body).toMatch(/metadata only/i);
       expect(privacy.body).toMatch(/Home Assistant instance/i);
+      expect(privacy.body).toMatch(/passkey public keys/i);
+      expect(privacy.body).toMatch(/salted password hashes/i);
+      expect(privacy.body).toMatch(/OAuth grants/i);
+      expect(privacy.body).toMatch(/SQLite/i);
+      expect(privacy.body).toMatch(/server administrator/i);
+      expect(privacy.body).toMatch(/Last updated: 19 December 2026/);
       expect(privacy.body).not.toMatch(/sign in required/i);
 
       const terms = await api(test.app, { url: '/terms' });
@@ -26,6 +32,9 @@ describe('public compliance routes', () => {
       expect(terms.body).toContain('href="/assets/app.css"');
       expect(terms.body).toContain('<h1>Terms of Service</h1>');
       expect(terms.body).toMatch(/self-hosted Relay instance/i);
+      expect(terms.body).toMatch(/spam/i);
+      expect(terms.body).toMatch(/server administrator/i);
+      expect(terms.body).toMatch(/Last updated: 19 December 2026/);
       expect(terms.body).toContain('href="/privacy"');
     } finally {
       await test.close();

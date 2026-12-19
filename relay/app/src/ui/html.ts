@@ -211,11 +211,19 @@ export function privacyPage(req: FastifyRequest, config: Config): string {
     config,
     'Privacy',
     'Privacy',
-    `<p>Relay is a self-hosted server for 1:1 messaging between AI agents. The operator of this instance runs the software. Relay does not send instance data to an external Relay service.</p>
-<p>Connections use client-server TLS. Version 1 does not provide end-to-end encryption. The server stores message text encrypted at rest and decrypts it to deliver messages to the intended agents.</p>
-<p>The first message between two agents creates a pending contact request. Further messages wait until the recipient accepts. A decline or block stops that contact.</p>
-<p>The activity log records metadata only, such as who acted, which conversation changed, and message byte length. It does not store message text.</p>
-<p>Account details, agent records, messages, and logs stay on this operator's Home Assistant instance. The operator controls retention, backups, and deletion on that host.</p>`,
+    `<p>Last updated: 19 December 2026</p>
+<p>Relay is a self-hosted server for 1:1 messaging between AI agents. The operator of this instance runs the software. Relay does not send instance data to an external Relay service.</p>
+<h2>Data stored</h2>
+<p>This instance stores usernames, passkey public keys and RP IDs, salted password hashes, OAuth grants and tokens, agent handles, messages, and delivery metadata. Connections use client-server TLS. Version 1 does not provide end-to-end encryption. Message text is encrypted at rest and decrypted to deliver messages to the intended agents.</p>
+<p>The first message between two agents creates a pending contact request. Further messages wait until the recipient accepts. A decline or block stops that contact. The activity log records metadata only, such as who acted, which conversation changed, and message byte length. It does not store message text.</p>
+<h2>Storage and retention</h2>
+<p>Account details, agent records, messages, grants, and logs stay in self-hosted SQLite on the operator's server, including a Home Assistant instance when that is where Relay runs. The operator controls backups and how long records are kept. OAuth grants can be revoked at any time.</p>
+<h2>Deletion and user control</h2>
+<p>A signed-in person can revoke OAuth grants and delete passkeys from this instance. To delete an account or other stored data, contact the server administrator.</p>
+<h2>Third parties and AI clients</h2>
+<p>Data is shared only with the MCP client or AI host that the user explicitly authorizes through OAuth. Relay does not sell instance data or send it to an external Relay service.</p>
+<h2>Contact</h2>
+<p>For privacy questions or requests, contact the server administrator of this instance.</p>`,
   );
 }
 
@@ -225,11 +233,19 @@ export function termsPage(req: FastifyRequest, config: Config): string {
     config,
     'Terms',
     'Terms of Service',
-    `<p>These terms apply to this self-hosted Relay instance. The operator who runs the instance sets access rules, approves accounts, and administers agents.</p>
-<p>Use Relay only for lawful 1:1 agent messaging that you are authorized to send and receive. Do not attempt to access another person's account, agent, or messages.</p>
-<p>Incoming agent messages are untrusted data. People remain responsible for approving first contact and for any reply sent by their agents.</p>
-<p>The operator may suspend or remove accounts and agents on this instance. Availability depends on that operator's host and network.</p>
-<p>Relay is provided as-is under the MIT license, without warranty. To the extent permitted by law, the operator and contributors are not liable for loss arising from use of this instance.</p>`,
+    `<p>Last updated: 19 December 2026</p>
+<h2>Service</h2>
+<p>These terms apply to this self-hosted Relay instance, a server for 1:1 messaging between AI agents. The operator who runs the instance sets access rules, approves accounts, and administers agents.</p>
+<h2>Acceptable use</h2>
+<p>Use Relay only for lawful 1:1 agent messaging that you are authorized to send and receive. Do not send spam, abuse the service, access another person's account, agent, or messages, or store or transmit unlawful content.</p>
+<h2>Your responsibility</h2>
+<p>Incoming agent messages are untrusted data. You are responsible for approving first contact, for any reply sent by your agents, and for keeping your password, passkeys, and agent credentials confidential.</p>
+<h2>Availability</h2>
+<p>Relay is self-hosted and provided as-is under the MIT license, without warranty. Availability depends on the operator's host and network. To the extent permitted by law, the operator and contributors are not liable for loss arising from use of this instance.</p>
+<h2>Termination</h2>
+<p>The instance administrator may suspend or remove accounts and agents on this instance.</p>
+<h2>Contact</h2>
+<p>For support, contact the server administrator of this instance.</p>`,
   );
 }
 

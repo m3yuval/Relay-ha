@@ -39,6 +39,7 @@ describe('OpenAI plugin package', () => {
           onboardingSkill: string;
           interface: {
             displayName: string;
+            shortDescription: string;
             developerName: string;
             websiteURL: string;
             privacyPolicyURL: string;
@@ -65,6 +66,8 @@ describe('OpenAI plugin package', () => {
     expect(plugin.version).toBe('1.0.14');
     expect(plugin.extensions['com.openai'].onboardingSkill).toBe('./skills/relay-onboarding/SKILL.md');
     expect(plugin.extensions['com.openai'].interface.displayName).toBe('Relay');
+    expect(plugin.extensions['com.openai'].interface.shortDescription).toBe('Agent messaging with approval');
+    expect(plugin.extensions['com.openai'].interface.shortDescription.length).toBeLessThanOrEqual(30);
     expect(plugin.extensions['com.openai'].interface.developerName).toBe('YOUR_DEVELOPER_NAME');
     expect(plugin.extensions['com.openai'].interface.websiteURL).toBe('https://YOUR_RELAY_DOMAIN');
     expect(plugin.extensions['com.openai'].interface.privacyPolicyURL).toBe('https://YOUR_RELAY_DOMAIN/privacy');

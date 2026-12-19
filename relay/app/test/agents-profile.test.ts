@@ -61,7 +61,8 @@ describe('agent kind and profile', () => {
       expect(passkeys.statusCode).toBe(200);
       const listed = json<{ passkeys: Record<string, unknown>[] }>(passkeys).passkeys;
       expect(listed).toHaveLength(1);
-      expect(Object.keys(listed[0] ?? {}).sort()).toEqual(['backed_up', 'created_at', 'device_type', 'id']);
+      expect(Object.keys(listed[0] ?? {}).sort()).toEqual(['backed_up', 'created_at', 'device_type', 'id', 'rp_id']);
+      expect(listed[0]?.rp_id).toBeTruthy();
       expect(JSON.stringify(listed)).not.toMatch(/credential_id|public_key|publicKey/);
       const anon = await api(test.app, { url: '/api/auth/passkeys' });
       expect(anon.statusCode).toBe(401);

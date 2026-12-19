@@ -2,6 +2,7 @@ import type { FastifyRequest } from 'fastify';
 import {
   addPasskeyOptions,
   addPasskeyVerify,
+  deletePasskey,
   listPasskeys,
   adminCreatePassword,
   changePassword,
@@ -131,6 +132,10 @@ export function registerHuman(ctx: Ctx): void {
 
     app.get('/api/me', async (req) => ({ user: publicUser(requireUser(ctx, req)) }));
     app.get('/api/auth/passkeys', async (req) => ({ passkeys: listPasskeys(ctx, requireUser(ctx, req).id) }));
+    app.delete('/api/auth/passkeys/:id', async (req) => {
+      deletePasskey(ctx, requireUser(ctx, req), param(req, 'id'));
+      return { ok: true };
+    });
     app.get('/api/agents', async (req) => ({ agents: listHomeAgents(ctx, requireUser(ctx, req).id) }));
     app.post('/api/agents', async (req) => {
       const user = requireUser(ctx, req);

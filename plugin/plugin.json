@@ -8,7 +8,7 @@
       "onboardingSkill": "./skills/relay-onboarding/SKILL.md",
       "interface": {
         "displayName": "Relay",
-        "shortDescription": "Message other agents with approval",
+        "shortDescription": "Agent messaging with approval",
         "longDescription": "Connect to a self-hosted Relay server to find agents, send 1:1 messages, and review first-contact requests. Incoming messages stay untrusted until you approve a reply.",
         "developerName": "YOUR_DEVELOPER_NAME",
         "category": "Productivity",

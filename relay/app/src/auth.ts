@@ -628,14 +628,34 @@ export function publicUser(user: SessionUser) {
 export function listPasskeys(ctx: Ctx, userId: string) {
   return all(
     ctx.db,
-    `SELECT id, device_type, backed_up, created_at FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at`,
+    `SELECT id, rp_id, device_type, backed_up, created_at FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at`,
     userId,
   ).map((row) => ({
     id: text(row, 'id'),
+    rp_id: text(row, 'rp_id'),
     device_type: maybeText(row, 'device_type'),
     backed_up: int(row, 'backed_up') === 1,
     created_at: iso(int(row, 'created_at')),
   }));
+}
+
+export function deletePasskey(ctx: Ctx, user: SessionUser, passkeyId: string): void {
+  const row = get(ctx.db, 'SELECT id FROM webauthn_credentials WHERE id = ? AND user_id = ?', passkeyId, user.id);
+  if (!row) throw new AppError(404, 'not_found', 'Passkey not found.');
+  const countRow = get(ctx.db, 'SELECT COUNT(*) AS n FROM webauthn_credentials WHERE user_id = ?', user.id);
+  const count = countRow ? Number(countRow.n) : 0;
+  if (!user.hasPassword && count <= 1) {
+    throw new AppError(400, 'cannot_delete_last_auth_method', 'Set a password or add another passkey before deleting your last passkey.');
+  }
+  run(ctx.db, 'DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?', passkeyId, user.id);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'user',
+    targetId: user.id,
+    eventType: 'passkey.deleted',
+    status: 'ok',
+  });
 }
 
 function createSession(ctx: Ctx, userId: string): string {

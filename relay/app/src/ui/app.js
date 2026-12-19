@@ -574,7 +574,13 @@ async function renderProfile(root) {
   const user = me.user ?? {};
   const username = plainUsername(user.handle);
   const listed = passkeys.passkeys ?? [];
-  const passkeyNodes = listed.length === 0 ? [el('p', { class: 'muted', text: 'No passkeys yet.' })] : listed.map((passkey) => el('p', { text: passkeyLine(passkey) }));
+  const lockLast = !accountHasPassword(user) && listed.length <= 1;
+  const passkeyNodes = listed.length === 0
+    ? [el('p', { class: 'muted', text: 'No passkeys yet.' })]
+    : listed.map((passkey) => passkeyRow(passkey, lockLast, root));
+  if (lockLast && listed.length === 1) {
+    passkeyNodes.push(el('p', { class: 'hint', text: 'Set a password or add another passkey before deleting your last passkey.' }));
+  }
   const backup = el('button', { type: 'button', text: 'Add backup passkey' });
   const note = el('p', { class: 'status', id: 'passkey-status' });
   backup.addEventListener('click', async () => {
@@ -658,7 +664,27 @@ function temporaryPasswordNotice() {
 function passkeyLine(passkey) {
   const device = passkey.device_type === 'multiDevice' ? 'Synced' : passkey.device_type === 'singleDevice' ? 'This device' : 'Passkey';
   const backup = passkey.backed_up ? 'backed up' : 'not backed up';
-  return `${device} · ${backup} · ${passkey.created_at ?? ''}`;
+  const domain = passkey.rp_id ? ` · ${passkey.rp_id}` : '';
+  return `${device} · ${backup}${domain} · ${passkey.created_at ?? ''}`;
+}
+
+function passkeyRow(passkey, lockLast, root) {
+  const remove = el('button', { type: 'button', class: 'ghost', text: 'Delete' });
+  if (lockLast) remove.disabled = true;
+  remove.addEventListener('click', async () => {
+    if (lockLast) return;
+    if (!window.confirm('Delete this passkey?')) return;
+    try {
+      await api(`/api/auth/passkeys/${encodeURIComponent(passkey.id)}`, { method: 'DELETE' });
+      renderProfile(root);
+    } catch (error) {
+      remove.insertAdjacentElement('afterend', el('p', { class: 'status', text: error.message }));
+    }
+  });
+  return el('div', { class: 'handle-row' }, [
+    el('div', { class: 'handle-main' }, [el('span', { text: passkeyLine(passkey) })]),
+    remove,
+  ]);
 }
 
 async function renderConversations(root) {
