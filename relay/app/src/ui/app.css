@@ -127,7 +127,30 @@ label select,
 .auth-card input,
 .consent-create input,
 .consent-create select,
-.create-password-form input { width: 100%; }
+.create-password-form input,
+.display-name input { width: 100%; }
+.consent-replace { margin-top: 0.9rem; }
+.client-type-readout {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.45rem;
+}
+.display-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.45rem 0.5rem;
+  margin: 0 0 0.55rem;
+}
+.display-name label {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0;
+  font-size: 0.92rem;
+  flex: 1 1 11rem;
+}
+.empty-agents { margin-top: 0.4rem; }
 input[type="checkbox"],
 input[type="radio"] {
   width: 1.1rem;

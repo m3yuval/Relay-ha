@@ -65,7 +65,7 @@ describe('oauth 2.1', () => {
         url: '/oauth/authorize',
         cookie: alice.cookie,
         headers: { accept: 'application/json' },
-        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id, replace: true },
       });
       const redirect = new URL(json<{ redirect_to: string }>(approved).redirect_to);
       expect(redirect.searchParams.get('state')).toBe('xyz');
@@ -216,7 +216,7 @@ describe('oauth 2.1', () => {
         url: '/oauth/authorize',
         cookie: alice.cookie,
         headers: { accept: 'application/json' },
-        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id, replace: true },
       });
       const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
       const issued = await test.app.inject({
@@ -355,7 +355,7 @@ describe('oauth 2.1', () => {
         url: '/oauth/authorize',
         cookie: alice.cookie,
         headers: { accept: 'application/json' },
-        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id },
+        body: { request_id: consent.request_id, agent_id: consent.agents[0]?.id, replace: true },
       });
       expect(approved.statusCode).toBe(200);
       const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
@@ -564,8 +564,8 @@ describe('oauth 2.1', () => {
         headers: { accept: 'application/json' },
         body: { request_id: consent.request_id, agent_id: beta?.id },
       });
-      expect(blocked.statusCode).toBe(409);
-      expect(json(blocked)).toMatchObject({ error: 'already_connected' });
+      expect(blocked.statusCode).toBe(400);
+      expect(json(blocked)).toMatchObject({ error: 'replace_required' });
       const probe = {
         jsonrpc: '2.0',
         id: 1,
@@ -662,9 +662,9 @@ describe('oauth 2.1', () => {
         cookies: { relay_session: alice.cookie! },
         payload: new URLSearchParams({ request_id: requestId, agent_id: taken.agent.id }).toString(),
       });
-      expect(denied.statusCode).toBe(409);
+      expect(denied.statusCode).toBe(400);
       expect(String(denied.headers['content-type'])).toContain('text/html');
-      expect(denied.body).toContain('already has an active OAuth connection');
+      expect(denied.body).toContain('choose Replace');
       expect(denied.body).toContain('@beta');
       expect(denied.body).toContain('Connected');
       expect(denied.body).toContain('>Replace</button>');
@@ -732,7 +732,8 @@ describe('oauth 2.1', () => {
         headers: { accept: 'application/json' },
         body: { request_id: consent.request_id, agent_id: taken.agent.id, replace: false },
       });
-      expect(blocked.statusCode).toBe(409);
+      expect(blocked.statusCode).toBe(400);
+      expect(json(blocked)).toMatchObject({ error: 'replace_required' });
       const replaced = await api(test.app, {
         method: 'POST',
         url: '/oauth/authorize',
@@ -899,7 +900,7 @@ async function connectAgent(app: Parameters<typeof api>[0], cookie: string, clie
     url: '/oauth/authorize',
     cookie,
     headers: { accept: 'application/json' },
-    body: { request_id: consent.request_id, agent_id: agentId },
+    body: { request_id: consent.request_id, agent_id: agentId, replace: true },
   });
   const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
   const issued = await app.inject({
@@ -932,6 +933,6 @@ function postConsent(
       ...headers,
     },
     cookies: { relay_session: consent.cookie },
-    payload: new URLSearchParams({ request_id: consent.requestId, agent_id: consent.agentId }).toString(),
+    payload: new URLSearchParams({ request_id: consent.requestId, agent_id: consent.agentId, replace: 'true' }).toString(),
   });
 }

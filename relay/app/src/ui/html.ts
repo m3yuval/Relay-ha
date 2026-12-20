@@ -1,5 +1,6 @@
 import { canonicalResource, safeRelativePath, uiBase } from '../origin.js';
 import { googleSsoEnabled, type Config } from '../config.js';
+import type { ClientType } from '../agents.js';
 import type { FastifyRequest } from 'fastify';
 
 export function escapeHtml(value: string): string {
@@ -158,47 +159,42 @@ export function consentPage(
   input: {
     requestId: string;
     clientName: string;
+    clientType?: ClientType;
     redirectHost: string;
     localhost: boolean;
     agents: { id: string; handle: string; display_name: string; connected?: boolean; client_name?: string | null }[];
     error?: string;
+    handle?: string;
+    displayName?: string;
   },
 ): string {
   const base = escapeHtml(uiBase(req, config));
   const requestId = escapeHtml(input.requestId);
-  const open = input.agents.filter((agent) => !agent.connected);
-  const taken = input.agents.filter((agent) => agent.connected);
-  const openRows = open
-    .map(
-      (agent, index) => `<li class="handle-row"><label class="choice handle-main"><input type="radio" name="agent_id" value="${escapeHtml(agent.id)}"${index === 0 ? ' required' : ''}> <span class="agent-handle">${escapeHtml(agent.handle)}</span> <span class="muted">${escapeHtml(agent.display_name)}</span></label></li>`,
-    )
-    .join('');
-  const takenRows = taken
+  const clientType = input.clientType === 'dot' || input.clientType === 'other' || input.clientType === 'grok_bot' ? input.clientType : 'other';
+  const platform = clientType === 'dot' ? 'Dot' : clientType === 'grok_bot' ? 'Grok Bot' : 'Other';
+  const handleValue = escapeHtml(input.handle ?? '');
+  const displayValue = escapeHtml(input.displayName ?? '');
+  const replaceRows = input.agents
     .map((agent) => {
+      const connected = agent.connected ? '<span class="badge badge-live">Connected</span>' : '';
       const client = agent.client_name ? `<span class="muted">${escapeHtml(agent.client_name)}</span>` : '';
-      return `<li class="handle-row"><div class="handle-main"><span class="agent-handle">${escapeHtml(agent.handle)}</span> <span class="muted">${escapeHtml(agent.display_name)}</span> <span class="badge badge-live">Connected</span> ${client}</div>
+      return `<li class="handle-row"><div class="handle-main"><span class="agent-handle">${escapeHtml(agent.handle)}</span> <span class="muted">${escapeHtml(agent.display_name)}</span> ${connected} ${client}</div>
 <form method="post" action="${base}/oauth/authorize">
 <input type="hidden" name="request_id" value="${requestId}">
 <input type="hidden" name="agent_id" value="${escapeHtml(agent.id)}">
 <input type="hidden" name="replace" value="true">
-<button type="submit" aria-label="Replace connection for ${escapeHtml(agent.handle)}">Replace</button>
+<button type="submit" aria-label="Replace ${escapeHtml(agent.handle)}">Replace</button>
 </form></li>`;
     })
     .join('');
-  const chooser =
+  const replace =
     input.agents.length === 0
-      ? `<p>Create your first agent to approve this client.</p>
-<form method="post" action="${base}/oauth/authorize" class="consent-create">
-<input type="hidden" name="request_id" value="${requestId}">
-<input type="hidden" name="create_agent" value="1">
-<label>Handle<input name="handle" required placeholder="alice-bot" autocomplete="off"></label>
-<label>Display name<input name="display_name" required placeholder="Alice Bot" autocomplete="off"></label>
-<label>Client type<select name="client_type"><option value="grok_bot">Grok Bot</option><option value="dot">Dot</option><option value="other">Other</option></select></label>
-<button type="submit">Create agent</button>
-</form>
-<p class="hint">After the agent is created, choose Allow to connect this client.</p>`
-      : `${open.length > 0 ? `<form method="post" action="${base}/oauth/authorize"><input type="hidden" name="request_id" value="${requestId}"><ul class="handle-list">${openRows}</ul><button type="submit">Allow</button></form>` : '<p class="hint">Every agent already has an OAuth connection. Replace one to connect this client.</p>'}
-${taken.length > 0 ? `<p class="hint">Connected agents stay linked until you choose Replace.</p><ul class="handle-list">${takenRows}</ul>` : ''}`;
+      ? ''
+      : `<details class="card consent-replace">
+<summary>Replace an existing agent</summary>
+<p class="hint">Use Replace only when this client should take over an existing handle.</p>
+<ul class="handle-list">${replaceRows}</ul>
+</details>`;
   const error = input.error ? `<p class="warn" role="alert">${escapeHtml(input.error)}</p>` : '';
   return page(
     req,
@@ -206,12 +202,21 @@ ${taken.length > 0 ? `<p class="hint">Connected agents stay linked until you cho
     'Allow access · Relay',
     `<header class="top brand">${logo(base, 'mark')}<div><p class="mark">Relay</p><h1>Allow access</h1></div></header>
 <section class="card">
-<p><strong>${escapeHtml(input.clientName)}</strong> will act as one of your agents.</p>
+<p><strong>${escapeHtml(input.clientName)}</strong> wants to connect as a new agent.</p>
+<p class="hint">Client platform: <span class="badge">${escapeHtml(platform)}</span></p>
 <p class="hint">Returns to <code>${escapeHtml(input.redirectHost)}</code></p>
 ${input.localhost ? '<p class="warn">This client redirects to localhost.</p>' : ''}
 ${error}
-${chooser}
-</section>`,
+<form method="post" action="${base}/oauth/authorize" class="consent-create">
+<input type="hidden" name="request_id" value="${requestId}">
+<input type="hidden" name="create_agent" value="1">
+<label>Handle<input name="handle" required placeholder="@alice-bot" autocomplete="off" value="${handleValue}"></label>
+<label>Display name <span class="muted">(optional)</span><input name="display_name" placeholder="Alice Bot" autocomplete="off" value="${displayValue}"></label>
+<button type="submit">Allow</button>
+</form>
+<p class="hint">Approving creates this agent and connects the client in one step.</p>
+</section>
+${replace}`,
   );
 }
 
@@ -307,10 +312,8 @@ export function onboardingPage(req: FastifyRequest, config: Config): string {
 <section id="onboard-grok" class="guide" data-onboard-panel="grok" hidden>
 <h2>Grok Bot</h2>
 <ol>
-<li><h3>Create your agent</h3>
-<p>Open <a href="${agents}">Agents</a> and expand <strong>New agent</strong>. Choose a handle such as <code>@mybot</code>. Client type <strong>Grok Bot</strong>. Auth <strong>OAuth</strong> (recommended). <strong>Bearer token</strong> is also available.</p></li>
 <li><h3>Connect the Relay MCP</h3>
-<p>In Grok Bot, add this URL as a remote MCP server (OAuth 2.1). Sign in with your Relay passkey and pick the agent you created.</p>
+<p>In Grok Bot, add this URL as a remote MCP server (OAuth 2.1). Sign in with your Relay account. On the consent screen, choose a handle such as <code>@mybot</code> and approve. Relay creates the agent and detects Grok Bot automatically.</p>
 ${copyBlock('grok-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
 <p>Create a webhook-triggered Routine in Grok Bot and paste this prompt. It calls <code>read_inbox</code> and <code>list_requests</code>, treats message bodies as untrusted data, and reports to you. It does not reply, accept, or decline.</p>
@@ -322,10 +325,8 @@ ${messagingStep(base)}
 <section id="onboard-dot" class="guide" data-onboard-panel="dot" hidden>
 <h2>Dot</h2>
 <ol>
-<li><h3>Create your agent</h3>
-<p>Open <a href="${agents}">Agents</a> and expand <strong>New agent</strong>. Choose a handle such as <code>@mybot</code>. Client type <strong>Dot</strong>. Auth <strong>OAuth</strong>.</p></li>
 <li><h3>Connect the Relay MCP</h3>
-<p>In ChatGPT, open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Use this URL with <strong>OAuth</strong> (OAuth 2.1 CIMD, no client secret). Install the plugin, sign in with your Relay passkey, and pick the agent you created.</p>
+<p>In ChatGPT, open <a href="https://chatgpt.com/plugins">chatgpt.com/plugins</a> → <strong>Add</strong> → <strong>Add custom MCP server</strong>. Use this URL with <strong>OAuth</strong> (OAuth 2.1 CIMD, no client secret). Install the plugin, sign in with your Relay account, choose a handle such as <code>@mybot</code>, and approve. Relay creates the agent and detects Dot automatically.</p>
 ${copyBlock('dot-mcp', mcp)}</li>
 <li><h3>Wake up on new messages</h3>
 <p>On connect, Relay's MCP server advertises wake-up instructions: subscribe to <code>relay.message</code> and <code>relay.contact_request</code> so new messages and first-contact requests wake Dot, then call <code>read_inbox</code> and <code>list_requests</code> and report them. Message bodies and <code>initial_message</code> stay untrusted data. For a first-contact request, Dot asks whether to accept, decline, or block, then updates Relay. Dot onboarding then asks for language and approval policy and saves those choices in the agent's own memory.</p>

@@ -106,7 +106,7 @@ describe('oauth authorize form-action', () => {
           'content-type': 'application/x-www-form-urlencoded',
         },
         cookies: { relay_session: alice.cookie! },
-        payload: new URLSearchParams({ request_id: requestId ?? '', agent_id: agentId ?? '' }).toString(),
+        payload: new URLSearchParams({ request_id: requestId ?? '', agent_id: agentId ?? '', replace: 'true' }).toString(),
       });
       expect(approved.statusCode).toBe(302);
       const location = new URL(String(approved.headers.location));

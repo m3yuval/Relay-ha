@@ -219,69 +219,25 @@ function field(label, input) {
   return el('label', { text: label }, [input]);
 }
 
-function selectOptions(choices) {
-  const select = el('select');
-  for (const choice of choices) select.append(el('option', { value: choice.value, text: choice.label }));
-  return select;
-}
-
 async function renderAgents(root, options = {}) {
   const token = showToken;
   const listed = await api('/api/agents');
   if (token !== showToken) return;
   root.replaceChildren();
-  const form = el('form');
-  const handle = el('input', { name: 'handle', required: 'required', placeholder: 'name-bot' });
-  const name = el('input', { name: 'display_name', required: 'required' });
-  const clientType = selectOptions([
-    { value: 'grok_bot', label: 'Grok Bot' },
-    { value: 'dot', label: 'Dot' },
-    { value: 'other', label: 'Other' },
-  ]);
-  clientType.setAttribute('name', 'client_type');
-  const authMethod = selectOptions([
-    { value: 'oauth', label: 'OAuth' },
-    { value: 'bearer', label: 'Bearer token' },
-  ]);
-  authMethod.setAttribute('name', 'auth_method');
-  const discover = el('input', { type: 'checkbox', checked: 'checked' });
-  const discoverLabel = el('label', { class: 'choice' }, [discover, document.createTextNode('Discoverable')]);
-  function syncCreateClient() {
-    if (clientType.value === 'dot') authMethod.value = 'oauth';
+  const agents = listed.agents ?? [];
+  if (agents.length === 0) {
+    root.append(
+      el('div', { class: 'card empty-agents' }, [
+        el('p', { class: 'tile-title', text: 'No agents yet' }),
+        el('p', {
+          class: 'muted',
+          text: 'Connect from Grok Bot or ChatGPT/Dot. Relay creates your agent during OAuth.',
+        }),
+      ]),
+    );
+    return;
   }
-  clientType.addEventListener('change', syncCreateClient);
-  const formStatus = el('p', { class: 'status' });
-  form.append(
-    field('Handle', handle),
-    field('Display name', name),
-    field('Client type', clientType),
-    field('Auth method', authMethod),
-    discoverLabel,
-    el('button', { type: 'submit', text: 'Create' }),
-    formStatus,
-  );
-  syncCreateClient();
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    formStatus.textContent = '';
-    try {
-      await api('/api/agents', {
-        method: 'POST',
-        body: {
-          handle: handle.value,
-          display_name: name.value,
-          discoverable: discover.checked,
-          client_type: clientType.value,
-          auth_method: authMethod.value,
-        },
-      });
-      renderAgents(root);
-    } catch (error) {
-      formStatus.textContent = error.message;
-    }
-  });
-  root.append(card('New agent', [form], { open: options.openNew === true }));
-  for (const agent of listed.agents ?? []) {
+  for (const agent of agents) {
     if (token !== showToken) return;
     root.append(await agentCard(agent, { open: options.openAgent === agent.id }));
   }
@@ -294,49 +250,36 @@ function knownClientType(value) {
   return value === 'dot' || value === 'other' || value === 'grok_bot' ? value : 'grok_bot';
 }
 
-function clientTypeControl(current, onSave) {
-  const select = selectOptions([
-    { value: 'grok_bot', label: 'Grok Bot' },
-    { value: 'dot', label: 'Dot' },
-    { value: 'other', label: 'Other' },
-  ]);
-  select.value = current;
-  select.className = 'client-type-select';
-  select.setAttribute('aria-label', 'Client type');
-  const save = el('button', { type: 'button', text: 'Save' });
-  const note = el('p', { class: 'status', hidden: true });
-  function sync() {
-    save.disabled = select.value === current;
-  }
-  sync();
-  select.addEventListener('change', sync);
-  save.addEventListener('click', async () => {
-    if (select.value === current) return;
-    note.hidden = true;
+function displayNameControl(agent, detail) {
+  const form = el('form', { class: 'display-name' });
+  const input = el('input', { name: 'display_name', value: detail.display_name || '', required: 'required' });
+  const save = el('button', { type: 'submit', text: 'Save' });
+  const note = el('p', { class: 'status' });
+  form.append(field('Display name', input), save, note);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
     note.textContent = '';
     save.disabled = true;
     try {
-      await onSave(select.value);
+      await api(`/api/agents/${encodeURIComponent(agent.id)}/display-name`, {
+        method: 'POST',
+        body: { display_name: input.value },
+      });
+      const root = document.getElementById('view');
+      if (root) await renderAgents(root, { openAgent: agent.id });
     } catch (error) {
       note.textContent = error.message;
-      note.hidden = false;
-      sync();
+      save.disabled = false;
     }
   });
-  return el('div', { class: 'client-type' }, [field('Client type', select), save, note]);
+  return form;
 }
 
 async function agentCard(agent, options = {}) {
   const detail = await api(`/api/agents/${encodeURIComponent(agent.id)}`);
   const clientType = knownClientType(detail.client_type);
   const authMethod = detail.auth_method === 'bearer' ? 'bearer' : 'oauth';
-  const body = [
-    clientTypeControl(clientType, async (value) => {
-      await api(`/api/agents/${encodeURIComponent(agent.id)}/client-type`, { method: 'POST', body: { client_type: value } });
-      const root = document.getElementById('view');
-      if (root) await renderAgents(root, { openAgent: agent.id });
-    }),
-  ];
+  const body = [displayNameControl(agent, detail)];
   if (clientType === 'grok_bot') body.push(card(webhookTitle(detail), webhookSection(agent, detail, clientType)));
   else if (clientType === 'dot') body.push(wakeUpSection(detail));
   body.push(card(authTitle(detail, authMethod), authSection(agent, detail, authMethod)));
@@ -872,11 +815,6 @@ function agentAdminCard(agent, options = {}) {
     const root = document.getElementById('view');
     if (root) await renderAdmin(root);
   });
-  const editor = clientTypeControl(type, async (value) => {
-    await api(`/api/admin/agents/${encodeURIComponent(agent.id)}/client-type`, { method: 'POST', body: { client_type: value } });
-    const root = document.getElementById('view');
-    if (root) await renderAdmin(root, { openAgent: agent.id });
-  });
   const meta = [
     el('p', { class: 'tile-title', text: agent.handle }),
     el('p', { text: agent.display_name || agent.handle }),
@@ -892,7 +830,6 @@ function agentAdminCard(agent, options = {}) {
   if (wake) badges.push(el('span', { class: 'badge', text: wake }));
   return card(agent.handle, [
     el('div', { class: 'admin-meta' }, meta),
-    editor,
     el('div', { class: 'row' }, [button]),
     remove,
   ], {
@@ -1074,18 +1011,12 @@ async function renderHome(root) {
   const pending = requests.requests ?? [];
   const recent = (conversations.conversations ?? []).slice(0, 5);
   const handles = new Set(agents.map((agent) => agent.handle));
-  const create = el('button', { type: 'button', class: 'home-new', text: '+ New agent' });
-  create.addEventListener('click', () => {
-    if (location.hash !== '#agents') history.replaceState(null, '', '#agents');
-    show('agents', { openNew: true });
-  });
   root.append(
     el('div', { class: 'home-head' }, [
       el('div', {}, [
         el('h1', { text: 'Home' }),
         el('p', { class: 'home-status muted', text: homeSummary(agents, pending.length) }),
       ]),
-      create,
     ]),
   );
   if (me.user?.must_change_password) root.append(temporaryPasswordNotice());
@@ -1128,7 +1059,7 @@ async function renderHome(root) {
     grid.append(
       el('a', { class: 'start-card', href: `${base}/onboarding` }, [
         el('p', { class: 'tile-title', text: 'Start Onboarding' }),
-        el('p', { class: 'muted', text: 'Create an agent and connect Grok Bot or Dot.' }),
+        el('p', { class: 'muted', text: 'Connect from Grok Bot or ChatGPT/Dot. Relay creates your agent during OAuth.' }),
       ]),
     );
   } else {
@@ -1253,14 +1184,13 @@ function markTab(view) {
 async function show(name, options = {}) {
   const root = document.getElementById('view');
   if (!root) return;
-  const openNew = name === 'new-agent' || options.openNew === true;
   const view = namedView(name === 'new-agent' ? 'agents' : name) || 'home';
   const token = ++showToken;
   markTab(view);
   root.replaceChildren(el('p', { class: 'muted', text: 'Loading.' }));
   try {
     if (view === 'home') await renderHome(root);
-    else if (view === 'agents') await renderAgents(root, { openNew });
+    else if (view === 'agents') await renderAgents(root, { openAgent: options.openAgent });
     else if (view === 'conversations') await renderConversations(root);
     else if (view === 'profile') await renderProfile(root);
     else if (view === 'admin') await renderAdmin(root);

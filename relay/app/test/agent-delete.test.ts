@@ -125,7 +125,7 @@ async function issueOauth(
     url: '/oauth/authorize',
     cookie,
     headers: { accept: 'application/json' },
-    body: { request_id: consent.request_id, agent_id: agentId },
+    body: { request_id: consent.request_id, agent_id: agentId, replace: true },
   });
   const code = new URL(json<{ redirect_to: string }>(approved).redirect_to).searchParams.get('code') ?? '';
   const issued = await app.inject({

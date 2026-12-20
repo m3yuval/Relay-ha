@@ -634,10 +634,10 @@ describe('google sso', () => {
         cookies: { relay_session: alice.cookie! },
       });
       expect(authorize.statusCode).toBe(200);
-      expect(authorize.body).toContain('Create your first agent');
       expect(authorize.body).toContain('name="handle"');
       expect(authorize.body).toContain('name="display_name"');
-      expect(authorize.body).toContain('name="client_type"');
+      expect(authorize.body).not.toContain('name="client_type"');
+      expect(authorize.body).toContain('Client platform');
       expect(authorize.body).not.toMatch(/webhook/i);
       const requestId = authorize.body.match(/name="request_id" value="([^"]+)"/)?.[1] ?? '';
       const created = await test.app.inject({
@@ -654,12 +654,10 @@ describe('google sso', () => {
           create_agent: '1',
           handle: 'alice-bot',
           display_name: 'Alice Bot',
-          client_type: 'dot',
         }).toString(),
       });
-      expect(created.statusCode).toBe(200);
-      expect(created.body).toContain('@alice-bot');
-      expect(created.body).toContain('Allow');
+      expect(created.statusCode).toBe(302);
+      expect(String(created.headers.location)).toContain('code=');
     } finally {
       await test.close();
     }

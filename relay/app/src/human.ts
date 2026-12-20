@@ -35,6 +35,7 @@ import {
   testWebhook,
   updateAdminClientType,
   updateOwnedClientType,
+  updateOwnedDisplayName,
   type AgentRow,
 } from './agents.js';
 import { audit } from './audit.js';
@@ -161,6 +162,10 @@ export function registerHuman(ctx: Ctx): void {
     app.post('/api/agents/:id/client-type', async (req) => {
       const user = requireUser(ctx, req);
       return { agent: updateOwnedClientType(ctx, user, param(req, 'id'), bodyOf(req).client_type) };
+    });
+    app.post('/api/agents/:id/display-name', async (req) => {
+      const user = requireUser(ctx, req);
+      return { agent: updateOwnedDisplayName(ctx, user, param(req, 'id'), bodyOf(req).display_name) };
     });
     app.post('/api/agents/:id/tokens', async (req) => {
       const user = requireUser(ctx, req);

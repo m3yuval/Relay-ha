@@ -166,6 +166,7 @@ CREATE TABLE oauth_clients (
   grant_types TEXT NOT NULL,
   response_types TEXT NOT NULL,
   token_endpoint_auth_method TEXT NOT NULL,
+  client_uri TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -173,6 +174,8 @@ CREATE TABLE oauth_auth_requests (
   id TEXT PRIMARY KEY,
   client_id TEXT NOT NULL,
   client_name TEXT NOT NULL,
+  client_uri TEXT,
+  client_type TEXT NOT NULL DEFAULT 'other',
   redirect_uri TEXT NOT NULL,
   code_challenge TEXT NOT NULL,
   code_challenge_method TEXT NOT NULL,
@@ -394,6 +397,12 @@ export function migrate(db: DB): void {
       run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 7, Date.now());
     });
   }
+  if (schemaVersion(db) < 8) {
+    transaction(db, () => {
+      ensureOauthClientDetectColumns(db);
+      run(db, 'INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)', 8, Date.now());
+    });
+  }
 }
 
 function schemaVersion(db: DB): number {
@@ -484,6 +493,20 @@ function ensureMcpSessionCapabilities(db: DB): void {
   const names = new Set(all(db, 'PRAGMA table_info(mcp_sessions)').map((column) => String(column.name)));
   if (!names.has('capabilities_json')) {
     db.exec(`ALTER TABLE mcp_sessions ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '{}'`);
+  }
+}
+
+function ensureOauthClientDetectColumns(db: DB): void {
+  if (tableExists(db, 'oauth_clients')) {
+    const names = new Set(all(db, 'PRAGMA table_info(oauth_clients)').map((column) => String(column.name)));
+    if (!names.has('client_uri')) db.exec('ALTER TABLE oauth_clients ADD COLUMN client_uri TEXT');
+  }
+  if (tableExists(db, 'oauth_auth_requests')) {
+    const names = new Set(all(db, 'PRAGMA table_info(oauth_auth_requests)').map((column) => String(column.name)));
+    if (!names.has('client_uri')) db.exec('ALTER TABLE oauth_auth_requests ADD COLUMN client_uri TEXT');
+    if (!names.has('client_type')) {
+      db.exec(`ALTER TABLE oauth_auth_requests ADD COLUMN client_type TEXT NOT NULL DEFAULT 'other'`);
+    }
   }
 }
 
