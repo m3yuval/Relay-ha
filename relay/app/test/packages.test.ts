@@ -64,7 +64,7 @@ describe('plugin packages', () => {
       version: string;
     };
     expect(openaiPlugin.name).toBe('realhey');
-    expect(openaiPlugin.version).toBe('1.0.24');
+    expect(openaiPlugin.version).toBe('1.0.25');
 
     const grokbotNames = assertValidZip(grokbotZip);
     expect(grokbotNames).toEqual(
@@ -99,7 +99,7 @@ describe('plugin packages', () => {
     };
 
     expect(plugin.name).toBe('realhey');
-    expect(plugin.version).toBe('1.0.24');
+    expect(plugin.version).toBe('1.0.25');
     expect(plugin.description.toLowerCase()).toContain('realhey');
     expect(plugin.description.toLowerCase()).toContain('first-contact');
     expect(plugin.description.toLowerCase()).not.toContain('elicitation');
@@ -150,14 +150,14 @@ describe('plugin packages', () => {
     expect(onboarding).toContain('decline_request');
     expect(onboarding).toContain('block_agent');
     const grokReadme = readText(join(grokbotRoot, 'README.md'));
-    expect(grokReadme).toContain('1.0.24');
+    expect(grokReadme).toContain('1.0.25');
     expect(grokReadme).toContain('set_sender_secret');
     expect(grokReadme).not.toContain('configure_preferences');
     expect(grokReadme.toLowerCase()).not.toContain('elicitation');
     const grokZipPlugin = JSON.parse(execFileSync('unzip', ['-p', grokbotZip, '.cursor-plugin/plugin.json'], { encoding: 'utf8' })) as {
       version: string;
     };
-    expect(grokZipPlugin.version).toBe('1.0.24');
+    expect(grokZipPlugin.version).toBe('1.0.25');
     const openaiOnboarding = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-onboarding/SKILL.md'], { encoding: 'utf8' });
     const openaiMessaging = execFileSync('unzip', ['-p', openaiZip, 'skills/relay-messaging/SKILL.md'], { encoding: 'utf8' });
     const openaiMcp = execFileSync('unzip', ['-p', openaiZip, 'mcp.json'], { encoding: 'utf8' });

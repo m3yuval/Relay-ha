@@ -1,5 +1,4 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { createAgent } from './agents.js';
 import { readUser, requireUser } from './auth.js';
 import type { Ctx } from './context.js';
 import { AppError, isAppError } from './errors.js';
@@ -73,6 +72,7 @@ async function authorizeGet(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) 
     return {
       request_id: begun.requestId,
       client_name: begun.clientName,
+      client_type: begun.clientType,
       redirect_host: begun.redirectHost,
       agents: begun.agents,
     };
@@ -81,6 +81,7 @@ async function authorizeGet(ctx: Ctx, req: FastifyRequest, reply: FastifyReply) 
     consentPage(req, ctx.config, {
       requestId: begun.requestId,
       clientName: begun.clientName,
+      clientType: begun.clientType,
       redirectHost: begun.redirectHost,
       localhost: begun.localhost,
       agents: begun.agents,
@@ -93,47 +94,21 @@ async function authorizePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply)
   const user = requireUser(ctx, req);
   const body = asObject(req.body);
   if (!body) throw new AppError(400, 'invalid_request', 'Authorization approval is invalid.');
-  if (body.create_agent === '1' || body.create_agent === 'true' || body.create_agent === true) {
-    const requestId = typeof body.request_id === 'string' ? body.request_id : '';
-    try {
-      createAgent(ctx, user, {
-        handle: typeof body.handle === 'string' ? body.handle : '',
-        displayName: typeof body.display_name === 'string' ? body.display_name : '',
-        discoverable: true,
-        clientType: body.client_type,
-        authMethod: 'oauth',
-      });
-    } catch (error) {
-      if (!wantsJson(req) && isAppError(error)) {
-        const view = pendingConsentView(ctx, user, requestId);
-        if (view) {
-          return reply
-            .code(error.status)
-            .type('text/html; charset=utf-8')
-            .header('cache-control', 'no-store')
-            .send(consentPage(req, ctx.config, { ...view, error: error.message }));
-        }
-      }
-      throw error;
-    }
-    const view = pendingConsentView(ctx, user, requestId);
-    if (!view) throw new AppError(400, 'invalid_request', 'That authorization request expired.');
-    if (wantsJson(req)) {
-      return {
-        request_id: view.requestId,
-        client_name: view.clientName,
-        redirect_host: view.redirectHost,
-        agents: view.agents,
-      };
-    }
-    return reply.type('text/html; charset=utf-8').header('cache-control', 'no-store').send(consentPage(req, ctx.config, view));
-  }
   try {
     const result = approveAuthorization(ctx, user, body);
     if (wantsJson(req)) return result;
     return reply.redirect(result.redirect_to);
   } catch (error) {
-    if (!wantsJson(req) && isAppError(error) && (error.code === 'already_connected' || error.code === 'invalid_target')) {
+    if (
+      !wantsJson(req) &&
+      isAppError(error) &&
+      (error.code === 'already_connected' ||
+        error.code === 'invalid_target' ||
+        error.code === 'replace_required' ||
+        error.code === 'invalid_agent' ||
+        error.code === 'handle_taken' ||
+        error.code === 'agent_limit')
+    ) {
       const requestId = typeof body.request_id === 'string' ? body.request_id : '';
       const view = pendingConsentView(ctx, user, requestId);
       if (view) {
@@ -141,7 +116,14 @@ async function authorizePost(ctx: Ctx, req: FastifyRequest, reply: FastifyReply)
           .code(error.status)
           .type('text/html; charset=utf-8')
           .header('cache-control', 'no-store')
-          .send(consentPage(req, ctx.config, { ...view, error: error.message }));
+          .send(
+            consentPage(req, ctx.config, {
+              ...view,
+              error: error.message,
+              handle: typeof body.handle === 'string' ? body.handle : '',
+              displayName: typeof body.display_name === 'string' ? body.display_name : '',
+            }),
+          );
       }
     }
     throw error;

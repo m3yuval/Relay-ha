@@ -1,9 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { createAgent, setAgentClientType, type ClientType } from './agents.js';
 import { audit } from './audit.js';
 import type { SessionUser } from './auth.js';
+import { detectClientType } from './client-detect.js';
 import type { Ctx } from './context.js';
-import { all, get, int, run, text, transaction } from './db.js';
+import { all, get, int, maybeText, run, text, transaction } from './db.js';
 import { AppError } from './errors.js';
 import { atHandle, iso, newId, newToken, sha256Hex } from './ids.js';
 import { canonicalResource, header, issuer, wantsJson } from './origin.js';
@@ -31,6 +33,7 @@ const SUPPORTED_SCOPES = [SCOPE, OFFLINE_SCOPE] as const;
 type Client = {
   id: string;
   name: string;
+  uri: string | null;
   redirectUris: string[];
   authMethod: string;
   secretHash: string | null;
@@ -86,6 +89,7 @@ export async function registerClient(ctx: Ctx, req: FastifyRequest, body: Record
   }
   const name = cleanName(body.client_name);
   const redirects = stringList(body.redirect_uris);
+  const clientUri = cleanUri(body.client_uri);
   if (!name || !redirects || redirects.length === 0 || redirects.length > 10 || redirects.some((uri) => !validRedirect(uri))) {
     throw new AppError(400, 'invalid_client_metadata', 'client_name and https redirect_uris are required.');
   }
@@ -104,8 +108,8 @@ export async function registerClient(ctx: Ctx, req: FastifyRequest, body: Record
   run(
     ctx.db,
     `INSERT INTO oauth_clients (
-      id, client_secret_hash, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, client_secret_hash, client_name, redirect_uris, grant_types, response_types, token_endpoint_auth_method, client_uri, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     secretHash,
     name,
@@ -113,6 +117,7 @@ export async function registerClient(ctx: Ctx, req: FastifyRequest, body: Record
     JSON.stringify(['authorization_code', 'refresh_token']),
     JSON.stringify(['code']),
     method,
+    clientUri,
     now,
   );
   audit(ctx.db, { actorType: 'system', actorId: 'relay', targetType: 'oauth_client', targetId: id, eventType: 'oauth.client_registered', status: 'ok' });
@@ -120,6 +125,7 @@ export async function registerClient(ctx: Ctx, req: FastifyRequest, body: Record
     client_id: id,
     client_secret: secret,
     client_name: name,
+    client_uri: clientUri,
     redirect_uris: redirects,
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
@@ -152,14 +158,22 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
   const agents = listConsentAgents(ctx, user.id);
   const requestId = newId('oar');
   const now = Date.now();
+  const clientType = detectClientType({
+    clientId: client.id,
+    clientName: client.name,
+    clientUri: client.uri,
+    redirectUri,
+  });
   run(
     ctx.db,
     `INSERT INTO oauth_auth_requests (
-      id, client_id, client_name, redirect_uri, code_challenge, code_challenge_method, scope, resource, state, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, 'S256', ?, ?, ?, ?, ?)`,
+      id, client_id, client_name, client_uri, client_type, redirect_uri, code_challenge, code_challenge_method, scope, resource, state, created_at, expires_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'S256', ?, ?, ?, ?, ?)`,
     requestId,
     client.id,
     client.name,
+    client.uri,
+    clientType,
     redirectUri,
     challenge,
     scope,
@@ -173,6 +187,7 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
     type: 'consent' as const,
     requestId,
     clientName: client.name,
+    clientType,
     redirectUri,
     redirectHost,
     localhost: isLocalRedirect(redirectUri),
@@ -182,28 +197,51 @@ export async function beginAuthorization(ctx: Ctx, req: FastifyRequest, user: Se
 
 export function approveAuthorization(ctx: Ctx, user: SessionUser, body: Record<string, unknown>) {
   const requestId = typeof body.request_id === 'string' ? body.request_id : '';
-  const agentId = typeof body.agent_id === 'string' ? body.agent_id : '';
+  const creating = isCreateAgent(body);
+  const agentIdInput = typeof body.agent_id === 'string' ? body.agent_id : '';
   const replace = confirmedReplace(body);
   const row = get(ctx.db, 'SELECT * FROM oauth_auth_requests WHERE id = ?', requestId);
   if (!row || int(row, 'expires_at') < Date.now() || row.consumed_at) {
     throw new AppError(400, 'invalid_request', 'That authorization request expired.');
   }
-  const agent = get(ctx.db, `SELECT id, handle FROM agents WHERE id = ? AND owner_user_id = ? AND status = 'active'`, agentId, user.id);
-  if (!agent) throw new AppError(400, 'invalid_target', 'Choose one of your active agents.');
+  const clientType = requestClientType(row);
   const code = newToken('rly_ac_');
   const now = Date.now();
+  let handle = '';
   transaction(ctx.db, () => {
     const changed = run(ctx.db, 'UPDATE oauth_auth_requests SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL', now, requestId);
     if (changed !== 1) throw new AppError(400, 'invalid_request', 'That authorization request expired.');
-    const active = get(ctx.db, 'SELECT id FROM oauth_grants WHERE agent_id = ? AND revoked_at IS NULL LIMIT 1', agentId);
-    if (active && !replace) {
-      throw new AppError(
-        409,
-        'already_connected',
-        'This agent already has an active OAuth connection. Replace it to revoke the current client and connect this one.',
+    let agentId = agentIdInput;
+    if (creating) {
+      const created = createAgent(ctx, user, {
+        handle: typeof body.handle === 'string' ? body.handle : '',
+        displayName: typeof body.display_name === 'string' ? body.display_name : '',
+        discoverable: true,
+        clientType,
+        authMethod: 'oauth',
+      });
+      agentId = created.id;
+      handle = created.handle;
+    } else {
+      if (!replace) {
+        throw new AppError(
+          400,
+          'replace_required',
+          'Create a new agent, or choose Replace to connect this client to an existing handle.',
+        );
+      }
+      const agent = get(
+        ctx.db,
+        `SELECT id, handle FROM agents WHERE id = ? AND owner_user_id = ? AND status = 'active'`,
+        agentId,
+        user.id,
       );
+      if (!agent) throw new AppError(400, 'invalid_target', 'Choose one of your active agents.');
+      handle = text(agent, 'handle');
+      const active = get(ctx.db, 'SELECT id FROM oauth_grants WHERE agent_id = ? AND revoked_at IS NULL LIMIT 1', agentId);
+      if (active) revokeAgentGrants(ctx, agentId, user.id, now);
+      setAgentClientType(ctx, user.id, agentId, clientType);
     }
-    if (replace) revokeAgentGrants(ctx, agentId, user.id, now);
     run(
       ctx.db,
       `INSERT INTO oauth_codes (
@@ -224,7 +262,7 @@ export function approveAuthorization(ctx: Ctx, user: SessionUser, body: Record<s
   redirect.searchParams.set('code', code);
   const state = row.state;
   if (typeof state === 'string' && state) redirect.searchParams.set('state', state);
-  return { redirect_to: redirect.toString(), handle: atHandle(text(agent, 'handle')) };
+  return { redirect_to: redirect.toString(), handle: atHandle(handle) };
 }
 
 export async function token(ctx: Ctx, req: FastifyRequest, body: Record<string, unknown>) {
@@ -424,14 +462,30 @@ export function pendingConsentView(ctx: Ctx, user: SessionUser, requestId: strin
   return {
     requestId,
     clientName: text(row, 'client_name'),
+    clientType: requestClientType(row),
     redirectHost: new URL(redirectUri).host,
     localhost: isLocalRedirect(redirectUri),
     agents: listConsentAgents(ctx, user.id),
   };
 }
 
+function isCreateAgent(body: Record<string, unknown>): boolean {
+  return [body.create_agent, body.create].some(isTruthyFlag);
+}
+
 function confirmedReplace(body: Record<string, unknown>): boolean {
   return [body.replace, body.replace_existing, body.confirm_replace].some(isTruthyFlag);
+}
+
+function requestClientType(row: Record<string, unknown>): ClientType {
+  const stored = typeof row.client_type === 'string' ? row.client_type : '';
+  if (stored === 'dot' || stored === 'other' || stored === 'grok_bot') return stored;
+  return detectClientType({
+    clientId: typeof row.client_id === 'string' ? row.client_id : '',
+    clientName: typeof row.client_name === 'string' ? row.client_name : '',
+    clientUri: typeof row.client_uri === 'string' ? row.client_uri : null,
+    redirectUri: typeof row.redirect_uri === 'string' ? row.redirect_uri : '',
+  });
 }
 
 function isTruthyFlag(value: unknown): boolean {
@@ -549,6 +603,7 @@ async function resolveClient(ctx: Ctx, clientId: string): Promise<Client | undef
   return {
     id: text(row, 'id'),
     name: text(row, 'client_name'),
+    uri: maybeText(row, 'client_uri'),
     redirectUris: JSON.parse(text(row, 'redirect_uris')) as string[],
     authMethod: text(row, 'token_endpoint_auth_method'),
     secretHash: row.client_secret_hash ? text(row, 'client_secret_hash') : null,
@@ -594,7 +649,15 @@ function cimdFrom(url: string, raw: string): Client | undefined {
   const redirects = stringList(parsed.redirect_uris);
   if (!name || !redirects || redirects.length === 0 || redirects.some((uri) => !validRedirect(uri))) return undefined;
   if (!cimdPublicClient(parsed)) return undefined;
-  return { id: url, name, redirectUris: redirects, authMethod: 'none', secretHash: null, source: 'cimd' };
+  return {
+    id: url,
+    name,
+    uri: cleanUri(parsed.client_uri) ?? url,
+    redirectUris: redirects,
+    authMethod: 'none',
+    secretHash: null,
+    source: 'cimd',
+  };
 }
 
 function cimdPublicClient(parsed: Record<string, unknown>): boolean {
@@ -675,6 +738,20 @@ function loopbackHostname(hostname: string): string | undefined {
   if (host === 'localhost' || host === '127.0.0.1') return host;
   if (host === '::1' || host === '[::1]') return '[::1]';
   return undefined;
+}
+
+function cleanUri(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.username || url.password) return null;
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 function cleanName(value: unknown): string | undefined {

@@ -54,10 +54,11 @@ export function createAgent(
   input: { handle: string; displayName: string; discoverable: boolean; clientType?: unknown; authMethod?: unknown },
 ): AgentRow {
   const handle = normalizeHandle(input.handle);
-  const displayName = normalizeDisplayName(input.displayName);
+  const displayName = normalizeDisplayName(input.displayName.trim() ? input.displayName : defaultDisplayName(handle ?? ''));
   const clientType = parseClientType(input.clientType);
   const authMethod = parseAuthMethod(input.authMethod);
-  if (!handle || !displayName) throw new AppError(400, 'invalid_agent', 'Handle or display name is invalid.');
+  if (!handle) throw new AppError(400, 'invalid_agent', 'Handle is invalid.');
+  if (!displayName) throw new AppError(400, 'invalid_agent', 'Display name is invalid.');
   const count = get(ctx.db, 'SELECT COUNT(*) AS n FROM agents WHERE owner_user_id = ?', user.id);
   if (count && Number(count.n) >= 20) throw new AppError(409, 'agent_limit', 'This account already has 20 agents.');
   if (get(ctx.db, 'SELECT id FROM agents WHERE handle = ?', handle)) throw new AppError(409, 'handle_taken', 'That agent handle is taken.');
@@ -546,6 +547,40 @@ export function testWebhook(ctx: Ctx, user: SessionUser, agentId: string): { del
   audit(ctx.db, { actorType: 'user', actorId: user.id, targetType: 'agent', targetId: agentId, eventType: 'webhook.tested', status: 'queued' });
   ctx.worker.kick();
   return { delivery_id: delivery ? text(delivery, 'id') : '' };
+}
+
+export function defaultDisplayName(handle: string): string {
+  const parts = handle.replace(/^@/, '').split(/[-_]+/).filter(Boolean);
+  if (parts.length === 0) return handle;
+  return parts.map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+}
+
+export function updateOwnedDisplayName(ctx: Ctx, user: SessionUser, agentId: string, input: unknown) {
+  const displayName = typeof input === 'string' ? normalizeDisplayName(input) : undefined;
+  if (!displayName) throw new AppError(400, 'invalid_agent', 'Display name is invalid.');
+  getOwnedAgent(ctx, user.id, agentId);
+  const now = Date.now();
+  run(ctx.db, 'UPDATE agents SET display_name = ?, updated_at = ? WHERE id = ?', displayName, now, agentId);
+  audit(ctx.db, {
+    actorType: 'user',
+    actorId: user.id,
+    targetType: 'agent',
+    targetId: agentId,
+    eventType: 'agent.updated',
+    status: 'ok',
+    meta: { display_name: displayName },
+  });
+  const row = get(ctx.db, 'SELECT * FROM agents WHERE id = ?', agentId);
+  if (!row) throw new AppError(404, 'not_found', 'Agent not found.');
+  return {
+    ...publicAgent(summary(row)),
+    updated_at: iso(now),
+    wake_up: wakeUpFor(ctx, agentId),
+  };
+}
+
+export function setAgentClientType(ctx: Ctx, actorId: string, agentId: string, clientType: ClientType) {
+  return writeClientType(ctx, actorId, agentId, clientType);
 }
 
 export function updateOwnedClientType(ctx: Ctx, user: SessionUser, agentId: string, input: unknown) {

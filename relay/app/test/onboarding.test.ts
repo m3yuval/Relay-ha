@@ -95,7 +95,8 @@ describe('onboarding page', () => {
       expect(page.body).toContain('send_message');
       expect(page.body).toContain('ack_message');
       expect(page.body).toContain('block_agent');
-      expect(page.body).toContain('New agent');
+      expect(page.body).toContain('consent screen');
+      expect(page.body).not.toContain('New agent');
     } finally {
       await test.close();
     }
